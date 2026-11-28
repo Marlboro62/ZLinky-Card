@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.6";
+const CARD_VERSION = "0.1.7";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1704,12 +1704,18 @@ class ZlinkyCard extends LinkyLook {
     const all = [...byDay.values()].sort((a, b) => b.date - a.date);
     all.forEach((d) => {
       if (d.total === null && d.hc !== null && d.hp !== null) d.total = d.hc + d.hp;
-      // Couleur Tempo du jour : celle dont les index ont le plus tourné
-      let best = 0;
+      // Couleur Tempo du jour : celle de ses heures pleines. Le jour Tempo va de 6 h à 6 h le lendemain :
+      // de minuit à 6 h, ce sont les heures creuses de la veille (autre couleur possible, souvent la plus
+      // grosse part quand on décale sa consommation la nuit), alors que les heures pleines (6 h-22 h) sont
+      // toujours celles du jour. Sans heures pleines, l'index qui a le plus tourné.
+      let best = 0, bestHp = 0, hpColor = null;
       for (const part of s.parts) {
         const v = d.parts[part.key] || 0;
-        if (part.color && v > best) { best = v; d.tempo = part.color; }
+        if (!part.color) continue;
+        if (part.kind === "hp" && v > bestHp) { bestHp = v; hpColor = part.color; }
+        if (v > best) { best = v; d.tempo = part.color; }
       }
+      if (hpColor) d.tempo = hpColor;
     });
     // Aujourd'hui : la période en cours du ZLinky (HPJB…) fait foi, le jour Tempo commençant à 6 h
     t.tempo = this._activePart?.color || zlColor(this._state(this._config.tariff_entity)?.state) || t.tempo;
