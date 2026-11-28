@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.7";
+const CARD_VERSION = "0.1.8";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1200,6 +1200,25 @@ const ZL = {
   key: (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
   /** Début d'une ligne de statistiques : nombre (ms) ou date ISO selon la version de Home Assistant. */
   start: (row) => new Date(typeof row.start === "number" ? row.start : Date.parse(row.start)),
+  /** Consommation maximale possible en une heure : 36 kVA, la plus forte puissance souscrite d'un particulier, avec une marge. */
+  MAX_KWH_H: 40,
+  /** Corrige les sauts des statistiques. Une trame mal lue du ZLinky (index à 0,8 kWh au lieu de 1 924,7 pendant une
+   *  minute) passe pour une remise à zéro : Home Assistant compte alors tout l'index au retour (+1 924 kWh en une heure).
+   *  Une consommation impossible (négative, ou plus de MAX_KWH_H par heure) est remplacée par l'écart entre l'index
+   *  en fin de période et celui de la période précédente, s'il est plausible ; sinon elle est ignorée. */
+  clean(rows, hours) {
+    const cap = ZL.MAX_KWH_H * hours;
+    let prev = null;
+    return (rows || []).map((row) => {
+      let change = row.change;
+      if (Number.isFinite(change) && (change < 0 || change > cap)) {
+        const diff = prev && Number.isFinite(prev.state) && Number.isFinite(row.state) ? row.state - prev.state : NaN;
+        change = diff >= 0 && diff <= cap ? diff : null;
+      }
+      prev = row;
+      return change === row.change ? row : { ...row, change };
+    });
+  },
   /** Valeur d'un index en kWh d'après son unité (Wh, kWh, MWh). */
   kwh(state) {
     const v = Number(state?.state);
@@ -1408,18 +1427,21 @@ const zlShared = (key, ttl, fn) => {
  *  sont gardés par le navigateur, et seuls les derniers jours sont redemandés (lecture lourde une seule fois). */
 const ZL_DAILY_KEEP = 2;
 async function zlDaily(call, ids, yearStart) {
-  const key = `zlinky-card:jours:v1:${ids.join(",")}`;
+  // v2 : l'index en fin de journée est gardé avec la consommation (correction des sauts, ZL.clean) ;
+  // l'ancien format, sans index, est relu une fois puis effacé
+  const key = `zlinky-card:jours:v2:${ids.join(",")}`;
+  try { localStorage.removeItem(`zlinky-card:jours:v1:${ids.join(",")}`); } catch (e) { /* stockage indisponible */ }
   const today = ZL.dayOf(new Date()).getTime();
   let kept = null;
   try { kept = JSON.parse(localStorage.getItem(key) || "null"); } catch (e) { kept = null; }
   const usable = kept && kept.from <= yearStart.getTime() && kept.rows && ids.every((id) => Array.isArray(kept.rows[id]));
   // reprise : quelques jours avant le dernier jour gardé (Home Assistant peut encore compléter les dernières heures)
   const from = usable ? new Date(Math.max(kept.from, kept.through - ZL_DAILY_KEEP * ZL.DAY)) : yearStart;
-  const fresh = (await call(from, "day", ["change"], ids, { energy: "kWh" })) || {};
+  const fresh = (await call(from, "day", ["change", "state"], ids, { energy: "kWh" })) || {};
   const out = {};
   for (const id of ids) {
     const old = usable ? kept.rows[id].filter((r) => r.start < from.getTime()) : [];
-    const recent = (fresh[id] || []).map((r) => ({ start: ZL.start(r).getTime(), change: r.change }));
+    const recent = (fresh[id] || []).map((r) => ({ start: ZL.start(r).getTime(), change: r.change, state: r.state }));
     out[id] = [...old, ...recent].filter((r) => r.start >= yearStart.getTime());
   }
   // seuls les jours terminés sont gardés ; en cas de stockage plein ou indisponible, tout est relu la fois suivante
@@ -1660,7 +1682,7 @@ class ZlinkyCard extends LinkyLook {
       else d[part.kind] = (d[part.kind] || 0) + value;
     };
     for (const part of s.parts) {
-      for (const row of s.daily[part.id] || []) {
+      for (const row of ZL.clean(s.daily[part.id], 24)) {
         const d = ZL.dayOf(ZL.start(row));
         if (d >= today || !Number.isFinite(row.change)) continue;
         add(day(ZL.key(d), d), part, row.change);
@@ -1675,14 +1697,16 @@ class ZlinkyCard extends LinkyLook {
     let active = null, activeRate = 0;
     for (const part of s.parts) {
       let sum = 0, last = null;
-      for (const row of s.hourly[part.id] || []) {
+      for (const row of ZL.clean(s.hourly[part.id], 1)) {
         const at = ZL.start(row);
         if (at >= today) { if (Number.isFinite(row.change)) sum += row.change; }
         else if (at.getTime() + 3600000 <= dayAgo && Number.isFinite(row.change)) sameTime += row.change;
         last = row;
       }
       const cur = ZL.kwh(this._state(part.id));
-      const delta = cur !== null && last && Number.isFinite(last.state) ? Math.max(0, cur - last.state) : 0;
+      // écart depuis la dernière heure enregistrée : ignoré s'il est impossible (index mal lu en ce moment ou à cette heure-là)
+      let delta = cur !== null && last && Number.isFinite(last.state) ? Math.max(0, cur - last.state) : 0;
+      if (delta > ZL.MAX_KWH_H * 2) delta = 0;
       if (delta && ZL.start(last).getTime() + 3600000 >= today.getTime()) sum += delta;
       const rate = delta || (last && Number.isFinite(last.change) ? last.change : 0);
       if (rate > activeRate) { activeRate = rate; active = part; }
@@ -1990,7 +2014,7 @@ class ZlinkyCard extends LinkyLook {
         end_time: new Date(d.date.getTime() + ZL.DAY).toISOString(),
         statistic_ids: this._stats.parts.map((p) => p.id),
         period: "hour",
-        types: ["change"],
+        types: ["change", "state"],
         units: { energy: "kWh" },
       });
     } catch (e) {
@@ -2007,7 +2031,7 @@ class ZlinkyCard extends LinkyLook {
     if (!src || src === "loading") return `<section class="zl-hours"><div class="chart-h"><span>Heure par heure</span></div><div class="zl-wait">Lecture…</div></section>`;
     const hours = Array.from({ length: 24 }, () => ({ hc: 0, hp: 0, base: 0, color: null, top: 0 }));
     for (const part of this._stats.parts) {
-      for (const row of src[part.id] || []) {
+      for (const row of ZL.clean(src[part.id], 1)) {
         const t = ZL.start(row).getTime();
         if (t < start || t >= start + ZL.DAY || !Number.isFinite(row.change)) continue;
         const h = hours[Math.floor((t - start) / 3600000)];
