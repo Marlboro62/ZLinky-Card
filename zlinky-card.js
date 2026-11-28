@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.8";
+const CARD_VERSION = "0.1.9-beta.1";
 
 /* ---------------------------------------------------------------- données */
 
@@ -618,13 +618,27 @@ class LinkyLook extends HTMLElement {
     const H = 100;
     const slot = 100 / n;
     const w = slot * 0.62;
+    // Tempo : barres découpées par index réel (la nuit appartient au jour Tempo de la veille), sauf chart_split: false
+    const segsOf = (d) => (this._daySegments ? this._daySegments(d) : null);
+    const split = !this._base && chrono.some((d) => segsOf(d));
+    const showTempo = this._config.show_tempo !== false;
+    const tips = [];
     const bars = chrono
       .map((d, k) => {
         const x = k * slot + (slot - w) / 2;
         const tb = TEMPO[d.tempo] ? ` tb-${d.tempo}` : "";
         const sel = d.i === this._selected ? `<rect class="sel" x="${k * slot}" y="0" width="${slot}" height="${H}"/>` : "";
+        const segs = split ? segsOf(d) : null;
+        tips.push(this._dayTip(d, segs, showTempo, d.total !== null ? 100 - (d.total / max) * 100 : 100));
         let body = "";
-        if (d.hc !== null && d.hp !== null) {
+        if (segs) {
+          let y = H;
+          body = segs.map((s) => {
+            const h = (s.v / max) * H;
+            y -= h;
+            return `<rect class="${s.kind}${s.color ? ` tb-${s.color}` : ""}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
+          }).join("");
+        } else if (d.hc !== null && d.hp !== null) {
           const hHc = (d.hc / max) * H;
           const hHp = (d.hp / max) * H;
           body = `<rect class="hc${tb}" x="${x}" y="${H - hHc}" width="${w}" height="${hHc}"/>
@@ -632,17 +646,22 @@ class LinkyLook extends HTMLElement {
         } else if (d.est) {
           const hHc = (d.est.hc / max) * H;
           const hHp = (d.est.hp / max) * H;
-          body = `<g class="est"><title>Total ${fmt(d.total, 2)} kWh, répartition HC/HP estimée</title>
+          body = `<g class="est">
                   <rect class="hc${tb}" x="${x}" y="${H - hHc}" width="${w}" height="${hHc}"/>
                   <rect class="hp${tb}" x="${x}" y="${H - hHc - hHp}" width="${w}" height="${hHp}"/></g>`;
         } else if (d.total !== null) {
           const h = (d.total / max) * H;
           body = `<rect class="${this._base ? "base" : "partial"}" x="${x}" y="${H - h}" width="${w}" height="${h}"/>`;
         }
-        return `${sel}${body}<rect class="hit" data-i="${d.i}" x="${k * slot}" y="0" width="${slot}" height="${H}"/>`;
+        return `${sel}${body}<rect class="hit" data-i="${d.i}" data-tip="d:${k}" x="${k * slot}" y="0" width="${slot}" height="${H}"/>`;
       })
       .join("");
-    const showTempo = this._config.show_tempo !== false;
+    this._tips = { ...(this._tips || {}), d: tips };
+    // total au-dessus de chaque barre : affiché seulement si les barres sont assez larges (mesuré après l'affichage)
+    const totals = this._config.chart_totals !== false
+      ? chrono.map((d, k) => (d.total !== null && d.total > 0
+        ? `<span class="tot" style="left:${(k + 0.5) * slot}%;top:${100 - (d.total / max) * 100}%">${fmt(d.total, d.total < 10 ? 1 : 0)}</span>` : "")).join("")
+      : "";
     const labels = chrono
       .map((d) => {
         const t = showTempo ? TEMPO[d.tempo] : null;
@@ -654,18 +673,112 @@ class LinkyLook extends HTMLElement {
       .join("");
     // Couleurs Tempo réglées : une paire HC / HP par couleur Tempo présente sur la période
     let legend = this._base ? '<i class="k-base"></i>Base' : '<i class="k-hc"></i>HC<i class="k-hp"></i>HP';
-    if (!this._base && hasTempoColors(this._config)) {
-      const present = TEMPO_KEYS.filter((t) => chrono.some((d) => d.tempo === t));
-      const others = chrono.some((d) => !TEMPO[d.tempo] && (d.hc !== null || d.est));
+    if (!this._base && (split || hasTempoColors(this._config))) {
+      // barres découpées : couleurs des index qui ont tourné ; sinon couleurs Tempo des jours
+      const present = split
+        ? TEMPO_KEYS.filter((t) => chrono.some((d) => (segsOf(d) || []).some((s) => s.color === t)))
+        : TEMPO_KEYS.filter((t) => chrono.some((d) => d.tempo === t));
+      const others = !split && chrono.some((d) => !TEMPO[d.tempo] && (d.hc !== null || d.est));
       legend = `<span class="legend-t">HC / HP</span>${present.map((t) => `<i class="k-hc tb-${t}"></i><i class="k-hp tb-${t} pair"></i>${TEMPO[t].label}`).join("")}${
         others ? '<i class="k-hc"></i><i class="k-hp pair"></i>Autres' : ""}`;
     }
-    return `<section class="chart${scale.gutter ? " scaled" : ""}">
+    return `<section class="chart${scale.gutter ? " scaled" : ""}${split ? " by-index" : ""}">
       <div class="chart-h"><span>${n} derniers jours${scale.gutter ? " · kWh" : ""}</span>
         <span class="legend">${legend}</span></div>
-      <div class="plot">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation des ${n} derniers jours">${scale.grid}${bars}</svg></div>
+      <div class="plot" data-chart="d" data-n="${n}">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation des ${n} derniers jours">${scale.grid}${bars}</svg>${totals}<div class="tip" hidden></div></div>
       <div class="days" style="grid-template-columns:repeat(${n},1fr)">${labels}</div>
     </section>`;
+  }
+
+  /** Contenu de la bulle d'un jour : index qui ont tourné (découpage réel en Tempo), total et coût. */
+  _dayTip(d, segs, showTempo, top) {
+    const t = showTempo ? TEMPO[d.tempo] : null;
+    const title = d.date ? cap(d.date.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })) : "";
+    let lines = [];
+    if (segs) {
+      lines = segs.map((s) => ({ cls: `k-${s.kind}${s.color ? ` tb-${s.color}` : ""}`, label: `${s.color ? `${TEMPO[s.color].label} ` : ""}${s.kind.toUpperCase()}`, v: s.v }));
+    } else if (d.hc !== null && d.hp !== null) {
+      const tb = TEMPO[d.tempo] ? ` tb-${d.tempo}` : "";
+      lines = [{ cls: `k-hc${tb}`, label: "Heures creuses", v: d.hc }, { cls: `k-hp${tb}`, label: "Heures pleines", v: d.hp }];
+    } else if (d.est) {
+      lines = [{ cls: "k-hc", label: "Heures creuses (estimé)", v: d.est.hc }, { cls: "k-hp", label: "Heures pleines (estimé)", v: d.est.hp }];
+    }
+    const cost = d.cost !== null && d.cost !== undefined ? euro(d.cost) : d.costEst !== null && d.costEst !== undefined ? `≈ ${euro(d.costEst)}` : "";
+    return { title: `${title}${t ? ` · ${t.label}` : ""}${d.today ? " · en cours" : ""}`, lines, total: d.total, cost, top };
+  }
+
+  /** Bulle des graphiques : au survol de la souris, ou au toucher (elle reste jusqu'au toucher suivant). */
+  _tipHtml(t) {
+    return `<b>${esc(t.title)}</b>${t.lines.map((l) => `<span><i class="sw ${l.cls}"></i>${esc(l.label)}<em>${fmt(l.v, 2)} kWh</em></span>`).join("")}
+      ${t.total !== null && t.total !== undefined ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}`;
+  }
+
+  _showTip(key) {
+    const [chart, k] = String(key || "").split(":");
+    const plot = this.shadowRoot?.querySelector(`.plot[data-chart="${chart}"]`);
+    const data = this._tips?.[chart]?.[Number(k)];
+    const tip = plot?.querySelector(".tip");
+    if (!plot || !data || !tip) { this._hideTip(); return; }
+    this.shadowRoot.querySelectorAll(".tip").forEach((el) => { if (el !== tip) el.hidden = true; });
+    tip.innerHTML = this._tipHtml(data);
+    tip.hidden = false;
+    // placement : à côté de la barre (à droite s'il y a la place, sinon à gauche), en haut du graphique,
+    // sans en sortir ni cacher la barre visée
+    const n = Number(plot.dataset.n) || 1;
+    const svg = plot.querySelector("svg");
+    const pw = svg.clientWidth, ph = svg.clientHeight;
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    const slot = pw / n, gap = 6;
+    const right = (Number(k) + 1) * slot + gap, leftSide = Number(k) * slot - gap - tw;
+    const x = right + tw <= pw ? right : leftSide >= 0 ? leftSide : Math.max(0, Math.min(pw - tw, (Number(k) + 0.5) * slot - tw / 2));
+    tip.style.left = `${x}px`;
+    tip.style.top = `${Math.max(0, Math.min(4, ph - th))}px`;
+    this._tipKey = key;
+  }
+
+  _hideTip() {
+    this.shadowRoot?.querySelectorAll(".tip").forEach((el) => { el.hidden = true; });
+    this._tipKey = null;
+    this._tipPinned = false;
+  }
+
+  /** Après chaque affichage : la bulle ouverte reste ouverte, totaux selon la largeur des barres. */
+  _afterRender() {
+    if (this._tipKey) { const pinned = this._tipPinned; this._showTip(this._tipKey); this._tipPinned = pinned; }
+    this._fitTotals();
+    if (!this._resizeObs && typeof ResizeObserver !== "undefined") {
+      this._resizeObs = new ResizeObserver(() => this._fitTotals());
+      this._resizeObs.observe(this);
+    }
+  }
+
+  /** Totaux au-dessus des barres : seulement si une barre fait au moins 26 px de large (7 jours sur un téléphone). */
+  _fitTotals() {
+    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"]').forEach((plot) => {
+      const svg = plot.querySelector("svg");
+      const slot = svg ? svg.clientWidth / (Number(plot.dataset.n) || 1) : 0;
+      plot.classList.toggle("tot-on", slot >= 26);
+    });
+  }
+
+  /** Écoute de la souris et du doigt pour les bulles (une seule fois par carte). */
+  _bindTips() {
+    if (this._tipsBound || !this.shadowRoot) return;
+    this._tipsBound = true;
+    const root = this.shadowRoot;
+    root.addEventListener("pointermove", (ev) => {
+      if (ev.pointerType !== "mouse") return;
+      const hit = ev.target.closest?.("[data-tip]");
+      if (hit) { if (hit.dataset.tip !== this._tipKey || this._tipPinned) { this._tipPinned = false; this._showTip(hit.dataset.tip); } }
+      else if (this._tipKey && !this._tipPinned && !ev.target.closest?.(".tip")) this._hideTip();
+    });
+    this.addEventListener("pointerleave", () => { if (!this._tipPinned) this._hideTip(); });
+    root.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "mouse") return;
+      const hit = ev.target.closest?.("[data-tip]");
+      if (hit) { this._showTip(hit.dataset.tip); this._tipPinned = true; }
+      else if (!ev.target.closest?.(".tip")) this._hideTip();
+    });
   }
 
   _detail(d) {
@@ -843,6 +956,30 @@ ${TEMPO_CSS}
   color: var(--med-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .axis span:first-child { transform: translateY(-100%); }
 .chart line.grid { stroke: var(--med-line); stroke-width: 1; stroke-dasharray: 3 3; }
+/* barres découpées par index (Tempo) : six couleurs distinctes par défaut, HC claire et HP foncée ;
+   les couleurs réglées (hc_blue_color … hp_red_color) passent avant */
+.chart.by-index { --ix-hc-blue: #7fb6f2; --ix-hp-blue: #2563c9; --ix-hc-white: #d5dbe3; --ix-hp-white: #8d97a6;
+  --ix-hc-red: #f2958c; --ix-hp-red: #c0392b; }
+ha-card.light .chart.by-index { --ix-hc-white: #c3cad4; --ix-hp-white: #7b8594; }
+${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart.by-index rect.${k}.tb-${t}, .chart.by-index .legend .k-${k}.tb-${t}, .chart.by-index .sw.k-${k}.tb-${t} { fill: var(--med-${k}-${t}, var(--ix-${k}-${t})); background: var(--med-${k}-${t}, var(--ix-${k}-${t})); }`)).join("\n")}
+/* total au-dessus des barres, seulement si elles sont assez larges (classe posée après mesure) */
+.plot .tot { position: absolute; transform: translate(-50%, -100%); margin-top: -2px; display: none; pointer-events: none;
+  font-size: calc(.6rem * var(--fs, 1)); line-height: 1; color: var(--med-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plot.tot-on .tot { display: block; }
+.plot.tot-on { margin-top: 10px; }
+/* bulle des graphiques */
+.chart rect.hit-h { fill: transparent; }
+.plot .tip { position: absolute; z-index: 3; min-width: 150px; max-width: 240px; padding: 8px 10px; border-radius: 10px;
+  background: var(--med-bg); border: 1px solid var(--med-line); box-shadow: 0 8px 22px rgba(0, 0, 0, .35);
+  display: grid; gap: 3px; font-size: calc(.74rem * var(--fs, 1)); pointer-events: none; color: var(--med-text); }
+.plot .tip[hidden] { display: none; }
+.plot .tip b { font-size: calc(.78rem * var(--fs, 1)); margin-bottom: 2px; }
+.plot .tip span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.plot .tip em { margin-left: auto; padding-left: 10px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.plot .tip .tip-t { border-top: 1px solid var(--med-line); padding-top: 4px; margin-top: 2px; font-weight: 600; }
+.plot .tip .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--med-muted); }
+.plot .tip .sw.k-hc { background: var(--med-hc); } .plot .tip .sw.k-hp { background: var(--med-hp); }
+${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart:not(.by-index) .tip .sw.k-${k}.tb-${t} { background: var(--med-${k}-${t}, var(--med-${k})); }`)).join("\n")}
 .day { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px;
   padding: 4px 0; border-radius: 8px; font-size: .68rem; color: var(--med-muted); text-transform: capitalize; }
 .day b { color: var(--med-text); font-size: .78rem; }
@@ -1294,6 +1431,8 @@ const ZL_DEFAULTS = {
   show_details: true,
   show_hc_ratio: true,
   show_scale: true,
+  chart_split: true,
+  chart_totals: true,
   // sections rabattables : affichées ou masquées, puis ouvertes au départ (l'état choisi est retenu par le navigateur)
   show_live: true,
   show_index: true,
@@ -1536,6 +1675,7 @@ class ZlinkyCard extends LinkyLook {
     }
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
+      this._bindTips();
       this.shadowRoot.addEventListener("click", (ev) => {
         // sections rabattables (« En direct », « Index du compteur ») : état retenu par le navigateur
         const fold = ev.target.closest("[data-fold]");
@@ -1883,6 +2023,17 @@ class ZlinkyCard extends LinkyLook {
       ${this._ecowatt()}
       ${this._zlFooter(all[1])}
     </ha-card>`;
+    this._afterRender();
+  }
+
+  /** Tempo : consommation du jour découpée par index réel, dans l'ordre des index (bleu, blanc, rouge ; HC puis HP).
+   *  null hors Tempo, si le jour n'a pas de détail, ou avec chart_split: false. */
+  _daySegments(d) {
+    if (this._config.chart_split === false || !this._stats || !d.parts) return null;
+    const parts = this._stats.parts.filter((p) => p.color);
+    if (!parts.length) return null;
+    const segs = parts.map((p) => ({ kind: p.kind, color: p.color, v: d.parts[p.key] || 0 })).filter((s) => s.v > 0);
+    return segs.length ? segs : null;
   }
 
   /** Aujourd'hui, en direct, comparé à hier à la même heure. */
@@ -2043,19 +2194,32 @@ class ZlinkyCard extends LinkyLook {
     const scale = chartScale(Math.max(...hours.map((h) => h.hc + h.hp + h.base)), this._config.show_scale !== false, 0.05);
     const max = scale.top;
     const H = 100, slot = 100 / 24, w = slot * 0.7;
+    const tips = [];
     const bars = hours.map((h, k) => {
       const x = k * slot + (slot - w) / 2;
       const tb = h.color && TEMPO[h.color] ? ` tb-${h.color}` : "";
       const hHc = (h.hc / max) * H, hHp = (h.hp / max) * H, hB = (h.base / max) * H;
-      const tip = `<title>${k} h - ${k + 1} h : ${fmt(h.hc + h.hp + h.base, 2)} kWh${h.hc || h.hp ? ` (HC ${fmt(h.hc, 2)}, HP ${fmt(h.hp, 2)})` : ""}</title>`;
-      return `<g>${tip}${hB ? `<rect class="base" x="${x}" y="${H - hB}" width="${w}" height="${hB}"/>` : ""}
+      const sum = h.hc + h.hp + h.base;
+      const cl = h.color && TEMPO[h.color] ? ` ${TEMPO[h.color].label.toLowerCase()}` : "";
+      tips.push({
+        title: `${k} h - ${k + 1} h`,
+        lines: h.base ? [] : [
+          ...(h.hc ? [{ cls: `k-hc${tb}`, label: `Heures creuses${cl}`, v: h.hc }] : []),
+          ...(h.hp ? [{ cls: `k-hp${tb}`, label: `Heures pleines${cl}`, v: h.hp }] : []),
+        ],
+        total: sum, cost: "", top: 100 - (sum / max) * 100,
+      });
+      return `<g>${hB ? `<rect class="base" x="${x}" y="${H - hB}" width="${w}" height="${hB}"/>` : ""}
         ${hHc ? `<rect class="hc${tb}" x="${x}" y="${H - hHc}" width="${w}" height="${hHc}"/>` : ""}
-        ${hHp ? `<rect class="hp${tb}" x="${x}" y="${H - hHc - hHp}" width="${w}" height="${hHp}"/>` : ""}</g>`;
+        ${hHp ? `<rect class="hp${tb}" x="${x}" y="${H - hHc - hHp}" width="${w}" height="${hHp}"/>` : ""}
+        <rect class="hit-h" data-tip="h:${k}" x="${k * slot}" y="0" width="${slot}" height="${H}"/></g>`;
     }).join("");
+    this._tips = { ...(this._tips || {}), h: tips };
     const top = hours.reduce((m, h, k) => (h.hc + h.hp + h.base > m.v ? { v: h.hc + h.hp + h.base, k } : m), { v: 0, k: 0 });
-    return `<section class="chart zl-hours${scale.gutter ? " scaled" : ""}">
+    const byIndex = this._config.chart_split !== false && this._stats.parts.some((p) => p.color);
+    return `<section class="chart zl-hours${scale.gutter ? " scaled" : ""}${byIndex ? " by-index" : ""}">
       <div class="chart-h"><span>Heure par heure${scale.gutter ? " · kWh" : ""}${top.v ? ` · maximum ${fmt(top.v, 2)} kWh de ${top.k} h à ${top.k + 1} h` : ""}</span></div>
-      <div class="plot">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation heure par heure">${scale.grid}${bars}</svg></div>
+      <div class="plot" data-chart="h" data-n="24">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation heure par heure">${scale.grid}${bars}</svg><div class="tip" hidden></div></div>
       <div class="zl-hl"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>24 h</span></div>
     </section>`;
   }
@@ -2243,6 +2407,8 @@ const ZL_SCHEMA = [
   { name: "show_details", selector: { boolean: {} } },
   { name: "show_hc_ratio", selector: { boolean: {} } },
   { name: "show_scale", selector: { boolean: {} } },
+  { name: "chart_split", selector: { boolean: {} } },
+  { name: "chart_totals", selector: { boolean: {} } },
   { name: "show_live", selector: { boolean: {} } },
   { name: "live_open", selector: { boolean: {} } },
   { name: "show_index", selector: { boolean: {} } },
@@ -2299,6 +2465,8 @@ const ZL_LABELS = {
   chart_open: "Section « Historique » (graphique des derniers jours) ouverte au départ (rabattable d'un clic sur la carte)",
   show_details: "Afficher le détail du jour (énergie et coût par index, abonnement, total)",
   show_scale: "Afficher l'échelle des graphiques (valeurs en kWh à gauche et lignes horizontales)",
+  chart_split: "Tempo : découper chaque barre par index réel (bleu, blanc, rouge ; HC claire, HP foncée), la nuit appartenant au jour Tempo de la veille",
+  chart_totals: "Afficher le total au-dessus des barres quand elles sont assez larges (7 jours sur un téléphone)",
   show_hc_ratio: "Afficher la part des heures creuses du jour et du mois en haut de la carte (contrat HC/HP ou Tempo)",
   show_meter: "Afficher le compteur en direct (puissance, courant, tarif et prix, index, part HC)",
   hc_blue_entity: "Tempo : index HC jour bleu",
