@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.9-beta.1";
+const CARD_VERSION = "0.1.9-beta.2";
 
 /* ---------------------------------------------------------------- données */
 
@@ -709,8 +709,10 @@ class LinkyLook extends HTMLElement {
 
   /** Bulle des graphiques : au survol de la souris, ou au toucher (elle reste jusqu'au toucher suivant). */
   _tipHtml(t) {
+    // une seule ligne sans coût : le total la répèterait, il est omis (bulle plus courte sur un téléphone)
+    const showTotal = t.total !== null && t.total !== undefined && (t.lines.length !== 1 || t.cost);
     return `<b>${esc(t.title)}</b>${t.lines.map((l) => `<span><i class="sw ${l.cls}"></i>${esc(l.label)}<em>${fmt(l.v, 2)} kWh</em></span>`).join("")}
-      ${t.total !== null && t.total !== undefined ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}`;
+      ${showTotal ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}`;
   }
 
   _showTip(key) {
@@ -722,17 +724,19 @@ class LinkyLook extends HTMLElement {
     this.shadowRoot.querySelectorAll(".tip").forEach((el) => { if (el !== tip) el.hidden = true; });
     tip.innerHTML = this._tipHtml(data);
     tip.hidden = false;
-    // placement : à côté de la barre (à droite s'il y a la place, sinon à gauche), en haut du graphique,
-    // sans en sortir ni cacher la barre visée
+    // placement : à côté de la barre (à droite s'il y a la place, sinon à gauche), en haut du graphique.
+    // Si elle ne tient d'aucun côté (téléphone), au-dessus du graphique, sur la ligne du titre : elle ne cache
+    // alors aucune barre, ni celle qui a été touchée.
     const n = Number(plot.dataset.n) || 1;
     const svg = plot.querySelector("svg");
     const pw = svg.clientWidth, ph = svg.clientHeight;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     const slot = pw / n, gap = 6;
     const right = (Number(k) + 1) * slot + gap, leftSide = Number(k) * slot - gap - tw;
-    const x = right + tw <= pw ? right : leftSide >= 0 ? leftSide : Math.max(0, Math.min(pw - tw, (Number(k) + 0.5) * slot - tw / 2));
+    const side = right + tw <= pw ? right : leftSide >= 0 ? leftSide : null;
+    const x = side ?? Math.max(0, Math.min(pw - tw, (Number(k) + 0.5) * slot - tw / 2));
     tip.style.left = `${x}px`;
-    tip.style.top = `${Math.max(0, Math.min(4, ph - th))}px`;
+    tip.style.top = `${side !== null ? Math.max(0, Math.min(4, ph - th)) : -(th + gap)}px`;
     this._tipKey = key;
   }
 
