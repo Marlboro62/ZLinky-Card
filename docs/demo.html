@@ -30,7 +30,8 @@
   // Données fictives : statistiques de Home Assistant (jour et heure) fabriquées pour la démo
   const DAY = 86400000, H = 3600000, now = new Date();
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const tempoColor = (t) => { const n = Math.floor((t + 6 * H) / DAY) % 11; return n === 4 ? "red" : n === 2 || n === 8 ? "white" : "blue"; };
+  // jour Tempo de 6 h à 6 h le lendemain, en heure locale
+  const tempoColor = (t) => { const n = Math.floor((t - new Date(t).getTimezoneOffset() * 60000 - 6 * H) / DAY) % 11; return n === 4 ? "red" : n === 2 || n === 8 ? "white" : "blue"; };
   const isHc = (t) => { const h = new Date(t).getHours(); return h < 6 || h >= 22; };
   // Profil horaire d'un foyer : nuit, matin, soir
   // plus en hiver, variable d'un jour à l'autre, un peu plus l'an dernier (comparaisons parlantes)
