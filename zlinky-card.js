@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.10-beta.3";
+const CARD_VERSION = "0.1.10-beta.4";
 
 /* ---------------------------------------------------------------- données */
 
@@ -2309,10 +2309,13 @@ class ZlinkyCard extends LinkyLook {
         if (part.color && row.change > h.top) { h.top = row.change; h.color = part.color; }
       }
     }
-    const scale = chartScale(Math.max(...hours.map((h) => h.hc + h.hp + h.base)), this._config.show_scale !== false, 0.05);
+    // ligne de puissance sur la même échelle que les barres : 1 kVA tenu une heure ≈ 1 kWh,
+    // elle suit donc le haut des barres
+    const curve = this._curveOf(day);
+    const cMax = curve && curve.pts.length ? Math.max(...curve.pts.map((p) => p.v)) : 0;
+    const scale = chartScale(Math.max(cMax, ...hours.map((h) => h.hc + h.hp + h.base)), this._config.show_scale !== false, 0.05);
     const max = scale.top;
     const H = 100, slot = 100 / 24, w = slot * 0.7;
-    const curve = this._curveOf(day);
     const hhmm = (t) => { const d = new Date(t); return `${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}`; };
     const tips = [];
     const bars = hours.map((h, k) => {
@@ -2341,11 +2344,11 @@ class ZlinkyCard extends LinkyLook {
     this._tips = { ...(this._tips || {}), h: tips };
     const top = hours.reduce((m, h, k) => (h.hc + h.hp + h.base > m.v ? { v: h.hc + h.hp + h.base, k } : m), { v: 0, k: 0 });
     const byIndex = this._config.chart_split !== false && this._stats.parts.some((p) => p.color);
-    // ligne de puissance par-dessus les barres, de 0 h à maintenant : lissée et arrondie, sans échelle à part
+    // ligne de puissance par-dessus les barres, de 0 h à maintenant : lissée et arrondie, sur l'échelle des barres
     // (la valeur est dans le titre et la bulle de chaque heure), point qui bat au bout
     let pc = "", pDot = "", pLeg = "";
     if (curve && curve.pts.length) {
-      const pTop = Math.max(0.2, ...curve.pts.map((p) => p.v)) * 1.12;
+      const pTop = max;
       const xy = (p) => [((p.t - curve.start) / ZL.DAY) * 100, H - Math.min(1, p.v / pTop) * H];
       const P = curve.pts.map(xy);
       // courbe passant par chaque point (Catmull-Rom convertie en Bézier)
