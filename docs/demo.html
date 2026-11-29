@@ -94,7 +94,7 @@
         if (m.type === "history/history_during_period") {
           // puissance apparente fictive, une valeur par minute (VA), au format compressé de Home Assistant
           const from = Date.parse(m.start_time), to = Date.parse(m.end_time), pts = [];
-          for (let t = from; t < to; t += 60000) pts.push({ s: String(Math.round(profile(t) * 1900 + 250 + 900 * Math.max(0, Math.sin(t / 420000)) ** 8)), lu: t / 1000 });
+          for (let t = from; t < to; t += 60000) pts.push({ s: String(Math.round(profile(t) * 1900 + 250 + 900 * Math.max(0, Math.sin(t / 20000)) ** 8 + 120 * Math.abs(Math.sin(t / 61000)))), lu: t / 1000 });
           return { [m.entity_ids[0]]: pts };
         }
         if (m.type === "energy/get_prefs") return { energy_sources: [{ type: "grid", flow_from: flow }] };
@@ -123,6 +123,13 @@
     grid.appendChild(card);
     card.hass = build();
   };
+  // puissance en direct : une nouvelle valeur toutes les 3 secondes, comme un compteur qui vit
+  setInterval(() => {
+    const card = document.querySelector("zlinky-card");
+    if (!card || !card._hass) return;
+    const t = Date.now(), v = Math.round(profile(t) * 1900 + 250 + 900 * Math.max(0, Math.sin(t / 20000)) ** 8 + 120 * Math.abs(Math.sin(t / 61000)));
+    card.hass = { ...card._hass, states: { ...card._hass.states, "sensor.demo_power": { state: String(v), attributes: { unit_of_measurement: "VA" }, last_updated: new Date(t).toISOString() } } };
+  }, 3000);
   document.querySelector(".bar").addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-s]");
     if (!b) return;
