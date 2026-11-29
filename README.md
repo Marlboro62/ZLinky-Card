@@ -136,7 +136,8 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `show_scale` | Échelle des graphiques (jours et heure par heure) : valeurs en kWh à gauche et lignes horizontales | `true` |
 | `chart_split` | Tempo : chaque barre du graphique est découpée par index réel (bleu, blanc, rouge ; HC claire, HP foncée) au lieu de prendre la couleur du jour ; la nuit appartient au jour Tempo de la veille | `true` |
 | `chart_totals` | Total au-dessus des barres, seulement quand elles sont assez larges (7 jours sur un téléphone) | `true` |
-| `show_power_curve` | Courbe de la puissance apparente (`power_entity`, SINSTS) sur le graphique heure par heure, avec son échelle en kVA à droite ; en direct pour aujourd'hui (point au bout de la courbe), puissance moyenne et pic de chaque heure dans la bulle | `false` |
+| `show_power_curve` | Puissance en direct, au-dessus du graphique heure par heure : la puissance apparente (`power_entity`, SINSTS) défile comme un électrocardiogramme, avec la valeur actuelle et un point qui bat au bout de la ligne | `false` |
+| `power_curve_minutes` | Puissance en direct : durée affichée, en minutes (5 à 240) | `15` |
 | `show_live`, `show_index`, `show_totals`, `show_chart` | Afficher ou masquer complètement les sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » | `true` |
 | `live_open`, `index_open`, `totals_open`, `chart_open` | Sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » ouvertes au départ ; un clic sur leur titre les rabat (choix retenu par le navigateur) | `true` |
 | `message_entity`, `message2_entity` | Messages du compteur (MSG1, MSG2) | — |
