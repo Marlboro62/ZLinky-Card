@@ -91,6 +91,12 @@
     return {
       states, themes: { darkMode: dark }, locale: { language: "fr" },
       callWS: async (m) => {
+        if (m.type === "history/history_during_period") {
+          // puissance apparente fictive, une valeur par minute (VA), au format compressé de Home Assistant
+          const from = Date.parse(m.start_time), to = Date.parse(m.end_time), pts = [];
+          for (let t = from; t < to; t += 60000) pts.push({ s: String(Math.round(profile(t) * 1900 + 250 + 900 * Math.max(0, Math.sin(t / 420000)) ** 8)), lu: t / 1000 });
+          return { [m.entity_ids[0]]: pts };
+        }
         if (m.type === "energy/get_prefs") return { energy_sources: [{ type: "grid", flow_from: flow }] };
         const from = Date.parse(m.start_time), to = Date.parse(m.end_time);
         if (m.types.includes("max")) { const d = stats(from, to, "day"); return { [m.statistic_ids[0]]: Object.values(d)[0] }; }
@@ -103,7 +109,7 @@
     const base = { title: "Linky", power_entity: "sensor.demo_power", current_entity: "sensor.demo_current", voltage_entity: "sensor.demo_voltage",
       max_power_entity: "sensor.demo_max", ccasn_entity: "sensor.demo_ccasn", ccasn_prev_entity: "sensor.demo_ccasn_1", lqi_entity: "sensor.demo_lqi",
       tariff_entity: "sensor.demo_tarif", message_entity: "sensor.demo_msg1", message2_entity: "sensor.demo_msg2",
-      subscribed_power: 9, subscription_price: 18.36, show_week: true, theme: "auto" };
+      subscribed_power: 9, subscription_price: 18.36, show_week: true, show_power_curve: true, theme: "auto" };
     if (scen === "tempo") return { ...base, ...Object.fromEntries(parts().map((p) => [`${p.k}_${p.c}_entity`, p.id])) };
     if (scen === "hchp") return { ...base, hc_entity: "sensor.demo_hc", hp_entity: "sensor.demo_hp" };
     return { ...base, base_entity: "sensor.demo_base" };

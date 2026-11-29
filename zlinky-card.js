@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.9";
+const CARD_VERSION = "0.1.10-beta.1";
 
 /* ---------------------------------------------------------------- données */
 
@@ -712,7 +712,8 @@ class LinkyLook extends HTMLElement {
     // une seule ligne sans coût : le total la répèterait, il est omis (bulle plus courte sur un téléphone)
     const showTotal = t.total !== null && t.total !== undefined && (t.lines.length !== 1 || t.cost);
     return `<b>${esc(t.title)}</b>${t.lines.map((l) => `<span><i class="sw ${l.cls}"></i>${esc(l.label)}<em>${fmt(l.v, 2)} kWh</em></span>`).join("")}
-      ${showTotal ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}`;
+      ${showTotal ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}
+      ${(t.extra || []).map((l, i) => `<span${i ? "" : ' class="tip-t"'}><i class="sw k-pw"></i>${esc(l.label)}<em>${esc(l.txt)}</em></span>`).join("")}`;
   }
 
   _showTip(key) {
@@ -971,6 +972,18 @@ ${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart.by-ind
   font-size: calc(.6rem * var(--fs, 1)); line-height: 1; color: var(--med-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .plot.tot-on .tot { display: block; }
 .plot.tot-on { margin-top: 10px; }
+/* courbe de puissance (show_power_curve) : échelle en kVA à droite, point en direct au bout de la courbe */
+.chart.curved { --axis-r: 30px; }
+.zl-hours.with-pw svg { height: 120px; }
+.chart.curved.scaled .plot, .chart.curved.scaled .zl-hl { margin-right: var(--axis-r); }
+.axis.r { left: auto; right: calc(-1 * var(--axis-r)); width: calc(var(--axis-r) - 5px); }
+.axis.r span { right: auto; left: 0; color: var(--zl-curve, #d946ef); }
+.chart .pcurve { fill: none; stroke: var(--zl-curve, #d946ef); stroke-width: 1.6; stroke-linejoin: round; pointer-events: none; }
+.plot .pdot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--zl-curve, #d946ef); pointer-events: none;
+  transform: translate(-50%, -50%); animation: zl-pulse 2s ease-out infinite; }
+@keyframes zl-pulse { 0% { box-shadow: 0 0 0 0 rgba(217,70,239,.55); } 100% { box-shadow: 0 0 0 7px rgba(217,70,239,0); } }
+.zl-pl { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.zl-pl i, .plot .tip .sw.k-pw { width: 12px; height: 3px; border-radius: 2px; background: var(--zl-curve, #d946ef); }
 /* bulle des graphiques */
 .chart rect.hit-h { fill: transparent; }
 .plot .tip { position: absolute; z-index: 3; min-width: 150px; max-width: 240px; padding: 8px 10px; border-radius: 10px;
@@ -1437,6 +1450,7 @@ const ZL_DEFAULTS = {
   show_scale: true,
   chart_split: true,
   chart_totals: true,
+  show_power_curve: false,
   // sections rabattables : affichées ou masquées, puis ouvertes au départ (l'état choisi est retenu par le navigateur)
   show_live: true,
   show_index: true,
@@ -1675,6 +1689,8 @@ class ZlinkyCard extends LinkyLook {
       this._selected = 0;
       this._stats = null;
       this._hours = {};
+      this._curves = {};
+      this._live = [];
       this._loadedAt = 0;
     }
     if (!this.shadowRoot) {
@@ -1721,6 +1737,7 @@ class ZlinkyCard extends LinkyLook {
   set hass(hass) {
     this._hass = hass;
     if (this._baseConfig) this._config = withAliases(this._baseConfig, hass);
+    this._pushLive();
     if (!this._loading && Date.now() - this._loadedAt > ZL_RELOAD) this._load();
     this._render(false);
   }
@@ -2178,6 +2195,89 @@ class ZlinkyCard extends LinkyLook {
     this._render(true);
   }
 
+  /** Chaque nouvelle valeur du capteur de puissance (show_power_curve) : la courbe d'aujourd'hui avance en direct
+   *  entre deux lectures de l'historique. */
+  _pushLive() {
+    const pw = this._config?.show_power_curve && this._config.power_entity;
+    const st = pw && this._state(pw);
+    if (!st) return;
+    const t = Date.parse(st.last_updated), v = ZL.kva(st.state, st.attributes?.unit_of_measurement);
+    if (!Number.isFinite(t) || v === null || t === this._liveT) return;
+    this._liveT = t;
+    this._live = this._live || [];
+    this._live.push({ t, v });
+    if (this._live.length > 3000) this._live.splice(0, 1000);
+  }
+
+  /** Courbe de puissance du jour affiché : historique du capteur, sinon ses statistiques (moyenne par 5 minutes,
+   *  puis par heure) pour un jour plus ancien que l'historique gardé. Aujourd'hui : relue toutes les 5 minutes. */
+  async _loadCurve(day) {
+    const pw = this._config.power_entity;
+    if (!day || !pw || !this._hass) return;
+    const key = `${pw}|${ZL.key(day.date)}`;
+    this._curves = this._curves || {};
+    const old = this._curves[key];
+    if (old === "loading" || (old && (!day.today || Date.now() - old.at < ZL_RELOAD))) return;
+    this._curves[key] = "loading";
+    const start = day.date.toISOString(), end = new Date(Math.min(Date.now(), day.date.getTime() + ZL.DAY)).toISOString();
+    const unit = this._state(pw)?.attributes?.unit_of_measurement;
+    let pts = [];
+    try {
+      const res = await this._hass.callWS({ type: "history/history_during_period", start_time: start, end_time: end,
+        entity_ids: [pw], minimal_response: true, no_attributes: true, significant_changes_only: false });
+      pts = (res?.[pw] || []).map((x) => ({ t: (x.lu ?? x.lc) * 1000, v: ZL.kva(x.s, unit) }));
+      for (const period of ["5minute", "hour"]) {
+        if (pts.some((x) => x.v !== null)) break;
+        const st = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start, end_time: end,
+          statistic_ids: [pw], period, types: ["mean"] });
+        pts = (st?.[pw] || []).map((r) => ({ t: ZL.start(r).getTime(), v: ZL.kva(r.mean, unit) }));
+      }
+    } catch (e) {
+      pts = old?.pts || [];
+    }
+    this._curves[key] = { pts: pts.filter((x) => Number.isFinite(x.t) && x.v !== null), at: Date.now() };
+    this._render(true);
+  }
+
+  /** Points de la courbe du jour (lus, puis valeurs reçues en direct pour aujourd'hui), et par heure :
+   *  puissance moyenne (pondérée par la durée) et pic. null tant que rien n'est lu. */
+  _curveOf(day) {
+    const c = this._config;
+    if (!c.show_power_curve || !c.power_entity || !this._state(c.power_entity)) return null;
+    const got = this._curves?.[`${c.power_entity}|${ZL.key(day.date)}`];
+    if (!got || (got !== "loading" && day.today && Date.now() - got.at >= ZL_RELOAD)) this._loadCurve(day);
+    if (!got || got === "loading") return null;
+    const start = day.date.getTime(), now = Date.now(), end = Math.min(now, start + ZL.DAY);
+    let pts = got.pts.slice();
+    if (day.today) {
+      const last = pts.length ? pts[pts.length - 1].t : 0;
+      pts.push(...(this._live || []).filter((x) => x.t > last));
+      const st = this._state(c.power_entity);
+      const v = ZL.kva(st?.state, st?.attributes?.unit_of_measurement);
+      if (v !== null) pts.push({ t: now, v });
+    }
+    pts = pts.map((x) => ({ t: Math.max(start, Math.min(end, x.t)), v: x.v })).sort((a, b) => a.t - b.t);
+    if (!pts.length) return null;
+    const hours = Array.from({ length: 24 }, () => ({ sum: 0, dur: 0, max: null, maxT: 0 }));
+    pts.forEach((x, i) => {
+      // valeur tenue jusqu'au point suivant (ou maintenant, ou la fin du jour)
+      let a = x.t;
+      const b = i + 1 < pts.length ? pts[i + 1].t : end;
+      const k0 = Math.floor((a - start) / 3600000);
+      if (hours[k0] && (hours[k0].max === null || x.v > hours[k0].max)) { hours[k0].max = x.v; hours[k0].maxT = x.t; }
+      while (a < b) {
+        const k = Math.floor((a - start) / 3600000), hEnd = Math.min(b, start + (k + 1) * 3600000);
+        if (!hours[k]) break;
+        hours[k].sum += x.v * (hEnd - a);
+        hours[k].dur += hEnd - a;
+        if (hours[k].max === null || x.v > hours[k].max) { hours[k].max = x.v; hours[k].maxT = a; }
+        a = hEnd;
+      }
+    });
+    const peak = pts.reduce((m, x) => (x.v > m.v ? x : m), pts[0]);
+    return { pts, hours, peak, live: !!day.today, start };
+  }
+
   _hoursChart(day) {
     if (!day || !this._stats) return "";
     const start = day.date.getTime();
@@ -2198,6 +2298,8 @@ class ZlinkyCard extends LinkyLook {
     const scale = chartScale(Math.max(...hours.map((h) => h.hc + h.hp + h.base)), this._config.show_scale !== false, 0.05);
     const max = scale.top;
     const H = 100, slot = 100 / 24, w = slot * 0.7;
+    const curve = this._curveOf(day);
+    const hhmm = (t) => { const d = new Date(t); return `${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}`; };
     const tips = [];
     const bars = hours.map((h, k) => {
       const x = k * slot + (slot - w) / 2;
@@ -2212,6 +2314,10 @@ class ZlinkyCard extends LinkyLook {
           ...(h.hp ? [{ cls: `k-hp${tb}`, label: `Heures pleines${cl}`, v: h.hp }] : []),
         ],
         total: sum, cost: "", top: 100 - (sum / max) * 100,
+        extra: curve && curve.hours[k].dur ? [
+          { label: "Puissance moyenne", txt: `${fmt(curve.hours[k].sum / curve.hours[k].dur, 2)} kVA` },
+          { label: `Pic à ${hhmm(curve.hours[k].maxT)}`, txt: `${fmt(curve.hours[k].max, 2)} kVA` },
+        ] : [],
       });
       return `<g>${hB ? `<rect class="base" x="${x}" y="${H - hB}" width="${w}" height="${hB}"/>` : ""}
         ${hHc ? `<rect class="hc${tb}" x="${x}" y="${H - hHc}" width="${w}" height="${hHc}"/>` : ""}
@@ -2221,9 +2327,26 @@ class ZlinkyCard extends LinkyLook {
     this._tips = { ...(this._tips || {}), h: tips };
     const top = hours.reduce((m, h, k) => (h.hc + h.hp + h.base > m.v ? { v: h.hc + h.hp + h.base, k } : m), { v: 0, k: 0 });
     const byIndex = this._config.chart_split !== false && this._stats.parts.some((p) => p.color);
-    return `<section class="chart zl-hours${scale.gutter ? " scaled" : ""}${byIndex ? " by-index" : ""}">
-      <div class="chart-h"><span>Heure par heure${scale.gutter ? " · kWh" : ""}${top.v ? ` · maximum ${fmt(top.v, 2)} kWh de ${top.k} h à ${top.k + 1} h` : ""}</span></div>
-      <div class="plot" data-chart="h" data-n="24">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation heure par heure">${scale.grid}${bars}</svg><div class="tip" hidden></div></div>
+    // courbe de puissance : son échelle en kVA (à droite) suit les mêmes lignes que celle des kWh
+    let pc = "", pAxis = "", pDot = "", pLeg = "";
+    if (curve) {
+      const n = scale.ticks.length - 1, pmax = Math.max(0.1, curve.peak.v);
+      let pTop = pmax * 1.08;
+      if (n > 0) {
+        const raw = pmax / n, mag = 10 ** Math.floor(Math.log10(raw));
+        const step = [1, 1.5, 2, 2.5, 3, 4, 5, 10].map((k) => k * mag).find((s) => s >= raw - 1e-9);
+        pTop = step * n;
+        const dg = (v) => (Math.abs(v - Math.round(v)) < 1e-6 ? 0 : Math.abs(v * 10 - Math.round(v * 10)) < 1e-6 ? 1 : 2);
+        pAxis = `<div class="axis r" aria-hidden="true">${scale.ticks.map((_, i) => `<span style="top:${100 - (i / n) * 100}%">${fmt(step * i, dg(step * i))}</span>`).join("")}</div>`;
+      }
+      const xy = (p) => [((p.t - curve.start) / ZL.DAY) * 100, H - Math.min(1, p.v / pTop) * H];
+      pc = `<polyline class="pcurve" vector-effect="non-scaling-stroke" points="${curve.pts.map((p) => xy(p).map((v) => v.toFixed(3)).join(",")).join(" ")}"/>`;
+      if (curve.live) { const [x, y] = xy(curve.pts[curve.pts.length - 1]); pDot = `<i class="pdot" style="left:${x}%;top:${y}%"></i>`; }
+      pLeg = `<span class="zl-pl"><i></i>Puissance${pAxis ? " · kVA" : ""} · pic ${fmt(curve.peak.v, 2)} kVA à ${hhmm(curve.peak.t)}</span>`;
+    }
+    return `<section class="chart zl-hours${scale.gutter ? " scaled" : ""}${byIndex ? " by-index" : ""}${pAxis ? " curved" : ""}${curve ? " with-pw" : ""}">
+      <div class="chart-h"><span>Heure par heure${scale.gutter ? " · kWh" : ""}${top.v ? ` · maximum ${fmt(top.v, 2)} kWh de ${top.k} h à ${top.k + 1} h` : ""}</span>${pLeg}</div>
+      <div class="plot" data-chart="h" data-n="24">${scale.gutter}${pAxis}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation heure par heure">${scale.grid}${bars}${pc}</svg>${pDot}<div class="tip" hidden></div></div>
       <div class="zl-hl"><span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>24 h</span></div>
     </section>`;
   }
@@ -2413,6 +2536,7 @@ const ZL_SCHEMA = [
   { name: "show_scale", selector: { boolean: {} } },
   { name: "chart_split", selector: { boolean: {} } },
   { name: "chart_totals", selector: { boolean: {} } },
+  { name: "show_power_curve", selector: { boolean: {} } },
   { name: "show_live", selector: { boolean: {} } },
   { name: "live_open", selector: { boolean: {} } },
   { name: "show_index", selector: { boolean: {} } },
@@ -2471,6 +2595,7 @@ const ZL_LABELS = {
   show_scale: "Afficher l'échelle des graphiques (valeurs en kWh à gauche et lignes horizontales)",
   chart_split: "Tempo : découper chaque barre par index réel (bleu, blanc, rouge ; HC claire, HP foncée), la nuit appartenant au jour Tempo de la veille",
   chart_totals: "Afficher le total au-dessus des barres quand elles sont assez larges (7 jours sur un téléphone)",
+  show_power_curve: "Courbe de la puissance (capteur de puissance apparente, SINSTS) sur le graphique heure par heure, en direct pour aujourd'hui",
   show_hc_ratio: "Afficher la part des heures creuses du jour et du mois en haut de la carte (contrat HC/HP ou Tempo)",
   show_meter: "Afficher le compteur en direct (puissance, courant, tarif et prix, index, part HC)",
   hc_blue_entity: "Tempo : index HC jour bleu",
