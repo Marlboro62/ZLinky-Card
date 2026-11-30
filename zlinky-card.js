@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.13-beta.1";
+const CARD_VERSION = "0.1.13-beta.2";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1173,7 +1173,8 @@ const WHEEL_STYLE = `<style>
 </style>`;
 
 function makeEditor(schema, labels, defaults, colors = []) {
-  const hasDays = schema.some((s) => s.name === "days");
+  const schemaFor = typeof schema === "function" ? schema : () => schema;
+  const hasDays = schemaFor(defaults).some(function has(s) { return s.name === "days" || (s.schema || []).some(has); });
   return class extends HTMLElement {
     setConfig(config) {
       this._config = { ...config };
@@ -1205,7 +1206,7 @@ function makeEditor(schema, labels, defaults, colors = []) {
         this.appendChild(this._form);
       }
       this._form.hass = this._hass;
-      this._form.schema = schema;
+      this._form.schema = schemaFor({ ...defaults, ...this._config });
       this._form.data = hasDays
         ? { ...defaults, ...this._config, days: String(this._config.days || defaults.days) }
         : { ...defaults, ...this._config };
@@ -1444,6 +1445,7 @@ const ZL_DEFAULTS = {
   show_voltage: true,
   show_max_power: true,
   show_tariff: true,
+  show_price: true,
   show_index_total: true,
   show_index_hc: true,
   show_lqi: true,
@@ -2463,7 +2465,16 @@ class ZlinkyCard extends LinkyLook {
     const period = this._period();
     const pPrice = period && period.part && prices ? prices[period.part.key] : null;
     const tariffTxt = period ? `${esc(period.label)}${pPrice !== null && pPrice !== undefined ? ` · ${fmt(pPrice, 4)} €` : ""}` : "";
-    if (period && c.show_tariff !== false) live.push(chip("Tarif", tariffTxt, period.kind ? `k-${period.kind}` : "", period.note));
+    // prix du kWh par index ; en Tempo, seulement ceux de la couleur en cours
+    const color = period?.part?.color || zlColor(this._state(c.tempo_today)?.state);
+    const cost = (c.show_price !== false && prices ? this._stats.parts : [])
+      .filter((p) => (!p.color || p.color === color) && prices[p.key] !== null && prices[p.key] !== undefined)
+      .map((p) => ({ p, html: chip(p.kind === "base" ? "Prix" : `Prix ${p.kind.toUpperCase()}${p.color ? ` ${TEMPO[p.color].label.toLowerCase()}` : ""}`,
+        `${fmt(prices[p.key], 4)} €/kWh`, p.kind === "base" ? "" : `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`) }));
+    // le prix de la période n'est pas répété dans la case « Tarif » quand sa propre case est affichée
+    const tariffChip = period && cost.some((x) => x.p.key === period.part?.key) ? esc(period.label) : tariffTxt;
+    if (period && c.show_tariff !== false) live.push(chip("Tarif", tariffChip, period.kind ? `k-${period.kind}` : "", period.note));
+    live.push(...cost.map((x) => x.html));
     // index en kWh
     const idx = this._stats.parts.map((p) => ({ p, v: ZL.kwh(this._state(p.id)) })).filter((x) => x.v !== null);
     const name = (p) => (p.kind === "base" ? "Index" : `Index ${p.kind.toUpperCase()}${p.color ? ` ${TEMPO[p.color].label.toLowerCase()}` : ""}`);
@@ -2472,8 +2483,9 @@ class ZlinkyCard extends LinkyLook {
     const hc = idx.filter((x) => x.p.kind === "hc").reduce((t, x) => t + x.v, 0);
     if (idx.length > 1 && c.show_index_total !== false) index.push(chip("Total", `${fmt(total, 0)} kWh`));
     if (c.show_index_hc !== false && idx.some((x) => x.p.kind === "hc") && total > 0) index.push(chip("Part HC (index)", `${fmt((hc / total) * 100, 1)} %`, "k-hc"));
-    if (c.show_lqi !== false && this._state(c.lqi_entity)) live.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`));
-    if (!live.length && !index.length) return "";
+    const lqi = [];
+    if (c.show_lqi !== false && this._state(c.lqi_entity)) lqi.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`));
+    if (!live.length && !index.length && !lqi.length) return "";
     const section = (key, title, chips, summary) => {
       if (!chips.length || c[`show_${key}`] === false) return "";
       const open = this._isOpen(key);
@@ -2488,18 +2500,18 @@ class ZlinkyCard extends LinkyLook {
     const liveSum = [pw ? `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}` : "", tariffTxt].filter(Boolean).join(" · ");
     const indexSum = idx.length > 1 ? `Total ${fmt(total, 0)} kWh` : idx.length ? `${fmt(idx[0].v, 0)} kWh` : "";
     if (c.meter_grouped !== false) {
-      const rows = [c.show_live !== false ? live : [], c.show_index !== false ? index : []].filter((r) => r.length);
-      if (!rows.length) return "";
+      const chips = [...(c.show_live !== false ? live : []), ...(c.show_index !== false ? index : []), ...(c.show_live !== false ? lqi : [])];
+      if (!chips.length) return "";
       const open = this._isOpen("meter");
       return `<section class="zl-meter"><div class="zl-fold${open ? " open" : ""}">
         <button class="zl-fold-h" data-fold="meter" aria-expanded="${open}">
           <span class="zl-fold-c" aria-hidden="true">›</span><span>Compteur</span>${open ? "" : `<em>${(c.show_live !== false && liveSum) || indexSum}</em>`}
         </button>
-        ${open ? rows.map((r) => `<div class="zl-row">${r.join("")}</div>`).join("") : ""}
+        ${open ? `<div class="zl-row">${chips.join("")}</div>` : ""}
       </div></section>`;
     }
     return `<section class="zl-meter">
-      ${section("live", "En direct", live, liveSum)}
+      ${section("live", "En direct", [...live, ...lqi], liveSum)}
       ${section("index", "Index du compteur", index, indexSum)}
     </section>`;
   }
@@ -2606,7 +2618,7 @@ class ZlinkyCard extends LinkyLook {
 
 /* --------------------------------------------------------------- éditeur */
 
-const ZL_SCHEMA = [
+const ZL_FIELDS = [
   { name: "hc_entity", selector: { entity: { domain: "sensor" } } },
   { name: "hp_entity", selector: { entity: { domain: "sensor" } } },
   { name: "base_entity", selector: { entity: { domain: "sensor" } } },
@@ -2628,21 +2640,19 @@ const ZL_SCHEMA = [
   { name: "title", selector: { text: {} } },
   SCHEMA.find((s) => s.name === "days"),
   { name: "subscribed_power", selector: { number: { min: 3, max: 36, step: 3, mode: "box", unit_of_measurement: "kVA" } } },
-  // bloc dépliable de l'éditeur : un interrupteur par information
-  { type: "expandable", name: "", flatten: true, title: "Informations affichées (afficher / cacher)", schema: [
-    { name: "show_subtitle", selector: { boolean: {} } },
-    { name: "subtitle", selector: { text: {} } },
-    { name: "show_status", selector: { boolean: {} } },
-    { name: "live_minutes", selector: { number: { min: 1, max: 60, step: 1, mode: "box", unit_of_measurement: "min" } } },
-    { name: "show_power_now", selector: { boolean: {} } },
-    { name: "show_current", selector: { boolean: {} } },
-    { name: "show_voltage", selector: { boolean: {} } },
-    { name: "show_max_power", selector: { boolean: {} } },
-    { name: "show_tariff", selector: { boolean: {} } },
-    { name: "show_index_total", selector: { boolean: {} } },
-    { name: "show_index_hc", selector: { boolean: {} } },
-    { name: "show_lqi", selector: { boolean: {} } },
-  ] },
+  { name: "show_subtitle", selector: { boolean: {} } },
+  { name: "subtitle", selector: { text: {} } },
+  { name: "show_status", selector: { boolean: {} } },
+  { name: "live_minutes", selector: { number: { min: 1, max: 60, step: 1, mode: "box", unit_of_measurement: "min" } } },
+  { name: "show_power_now", selector: { boolean: {} } },
+  { name: "show_current", selector: { boolean: {} } },
+  { name: "show_voltage", selector: { boolean: {} } },
+  { name: "show_max_power", selector: { boolean: {} } },
+  { name: "show_tariff", selector: { boolean: {} } },
+  { name: "show_price", selector: { boolean: {} } },
+  { name: "show_index_total", selector: { boolean: {} } },
+  { name: "show_index_hc", selector: { boolean: {} } },
+  { name: "show_lqi", selector: { boolean: {} } },
   { name: "meter_grouped", selector: { boolean: {} } },
   { name: "meter_open", selector: { boolean: {} } },
   { name: "show_meter", selector: { boolean: {} } },
@@ -2679,6 +2689,32 @@ const ZL_SCHEMA = [
   { name: "ecowatt", selector: { entity: { domain: "sensor" } } },
 ].filter(Boolean);
 
+/** Éditeur rangé dans l'ordre de la carte, par blocs dépliables. Les réglages des deux sections séparées
+ *  n'apparaissent que si la section « Compteur » n'est pas regroupée. */
+const ZL_BLOCKS = (grouped) => [
+  ["Capteurs du ZLinky", ["hc_entity", "hp_entity", "base_entity", ...ZL_TEMPO_PARTS.map((p) => p.conf), "power_entity", "tariff_entity",
+    "current_entity", "voltage_entity", "max_power_entity", "ccasn_entity", "ccasn_prev_entity", "lqi_entity"], true],
+  ["Apparence", ["theme", "font_size"]],
+  ["En-tête : titre, sous-titre et état", ["title", "show_subtitle", "subtitle", "show_status", "live_minutes"]],
+  ["Tempo", ["show_tempo", "tempo_today", "tempo_tomorrow", "tempo_info"]],
+  ["Messages du compteur", ["show_messages", "message_entity", "message2_entity", "message_test"]],
+  ["Jour affiché et heure par heure", ["show_hc_ratio", "show_power_curve", "show_scale", "show_details"]],
+  ["Coûts et prix", ["show_cost", "energy_prices", "subscription_price", "hc_price", "hp_price", "base_price"]],
+  ["Compteur", ["show_meter", "meter_grouped", ...(grouped ? ["meter_open", "show_live"] : ["show_live", "live_open"]),
+    "show_power_now", "show_current", "show_voltage", "show_max_power", "show_ccasn", "show_ccasn_prev", "show_tariff", "show_price",
+    ...(grouped ? ["show_index"] : ["show_index", "index_open"]), "show_index_total", "show_index_hc", "show_lqi"]],
+  ["Semaine, mois et année", ["show_totals", "totals_open", "show_week", "tiles_horizontal"]],
+  ["Historique", ["show_chart", "chart_open", "days", "chart_split", "chart_totals"]],
+  ["Puissance maximale et EcoWatt", ["show_power", "subscribed_power", "show_ecowatt", "ecowatt"]],
+];
+const zlSchema = (grouped) => ZL_BLOCKS(grouped).map(([title, names, expanded]) => ({
+  type: "expandable", name: "", flatten: true, title, expanded: !!expanded,
+  schema: names.map((n) => ZL_FIELDS.find((f) => f.name === n)).filter(Boolean),
+}));
+// deux listes fixes : le formulaire garde ses blocs ouverts tant que le regroupement ne change pas
+const ZL_SCHEMAS = { grouped: zlSchema(true), separate: zlSchema(false) };
+const ZL_SCHEMA = (config) => (config.meter_grouped !== false ? ZL_SCHEMAS.grouped : ZL_SCHEMAS.separate);
+
 const ZL_LABELS = {
   ...LABELS,
   hc_entity: "Index heures creuses du ZLinky (kWh ou Wh ; contrat HC/HP)",
@@ -2698,7 +2734,8 @@ const ZL_LABELS = {
   show_current: "Courant",
   show_voltage: "Tension",
   show_max_power: "Pic du jour",
-  show_tariff: "Tarif en cours et son prix",
+  show_tariff: "Tarif en cours",
+  show_price: "Prix du kWh (Base, HC et HP ; en Tempo, ceux de la couleur en cours)",
   show_index_total: "Total des index",
   show_index_hc: "Part des heures creuses (index)",
   show_lqi: "Qualité du lien Zigbee (LQI)",
@@ -2712,8 +2749,8 @@ const ZL_LABELS = {
   message2_entity: "Message 2 du compteur (MSG2, facultatif)",
   show_messages: "Afficher les messages du compteur en fenêtre (fermeture par ×, retour si le message change)",
   message_test: "Tester la fenêtre de message (à couper après l'essai)",
-  show_live: "Afficher la section « En direct » (puissance, courant, tension, tarif et prix)",
-  show_index: "Afficher la section « Index du compteur »",
+  show_live: "Afficher les mesures en direct (puissance, courant, tension, tarif et prix)",
+  show_index: "Afficher les index du compteur",
   show_totals: "Afficher la section « Semaine, mois et année »",
   show_chart: "Afficher la section « Historique » (graphique des derniers jours)",
   live_open: "Section « En direct » ouverte au départ (rabattable d'un clic sur la carte)",
