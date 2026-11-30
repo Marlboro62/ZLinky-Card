@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.10-beta.4";
+const CARD_VERSION = "0.1.10";
 
 /* ---------------------------------------------------------------- données */
 
@@ -747,10 +747,34 @@ class LinkyLook extends HTMLElement {
     this._tipPinned = false;
   }
 
+  /** Remplace le contenu en gardant l'élément ha-card : recréé, il resterait vide un instant (hauteur nulle) et la page
+   *  remonterait quand on l'a fait défiler vers le bas. */
+  _paint(html) {
+    const root = this.shadowRoot, tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const next = tpl.content.querySelector("ha-card"), card = root.querySelector("ha-card");
+    const head = [...tpl.content.querySelectorAll("style")].filter((x) => !next?.contains(x)).map((x) => x.textContent).join("");
+    if (!next || !card || head !== this._paintHead) {
+      this._paintHead = head;
+      root.innerHTML = html;
+      return;
+    }
+    card.className = next.className;
+    card.style.cssText = next.style.cssText;
+    card.innerHTML = next.innerHTML;
+  }
+
   /** Après chaque affichage : la bulle ouverte reste ouverte, totaux selon la largeur des barres. */
   _afterRender() {
-    if (this._tipKey) { const pinned = this._tipPinned; this._showTip(this._tipKey); this._tipPinned = pinned; }
-    this._fitTotals();
+    // état connu remis sans rien mesurer : la hauteur de la carte ne varie pas d'un affichage à l'autre
+    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"]').forEach((plot) => plot.classList.toggle("tot-on", !!this._totOn));
+    // mesures juste avant l'image suivante : faites tout de suite, elles calculeraient la page pendant que les éléments
+    // de Home Assistant sont encore vides, et le navigateur remonterait le défilement
+    cancelAnimationFrame(this._measure);
+    this._measure = requestAnimationFrame(() => {
+      if (this._tipKey) { const pinned = this._tipPinned; this._showTip(this._tipKey); this._tipPinned = pinned; }
+      this._fitTotals();
+    });
     if (!this._resizeObs && typeof ResizeObserver !== "undefined") {
       this._resizeObs = new ResizeObserver(() => this._fitTotals());
       this._resizeObs.observe(this);
@@ -762,7 +786,9 @@ class LinkyLook extends HTMLElement {
     this.shadowRoot?.querySelectorAll('.plot[data-chart="d"]').forEach((plot) => {
       const svg = plot.querySelector("svg");
       const slot = svg ? svg.clientWidth / (Number(plot.dataset.n) || 1) : 0;
-      plot.classList.toggle("tot-on", slot >= 26);
+      if (!slot) return; // carte masquée : on garde le dernier état mesuré
+      this._totOn = slot >= 26;
+      plot.classList.toggle("tot-on", this._totOn);
     });
   }
 
@@ -1993,16 +2019,16 @@ class ZlinkyCard extends LinkyLook {
     if (missing.length) {
       // index du ZLinky trouvés dans Home Assistant, pour aider à choisir
       const found = zlEnergyIds(this._hass).filter((id) => /linky|lixee|teleinfo|tic/i.test(id)).slice(0, 12);
-      this.shadowRoot.innerHTML = `${STYLE}<ha-card class="${mode}"><div class="empty">
+      this._paint(`${STYLE}<ha-card class="${mode}"><div class="empty">
         <strong>Entité introuvable : ${esc(missing.join(", "))}</strong>
         <span>Choisissez les index du ZLinky dans l'éditeur de la carte : Tempo (6 index), heures creuses et heures pleines, ou Base.</span>
-        ${found.length ? `<span>Index trouvés : ${found.map((id) => `<code>${esc(id)}</code>`).join(", ")}</span>` : ""}</div></ha-card>`;
+        ${found.length ? `<span>Index trouvés : ${found.map((id) => `<code>${esc(id)}</code>`).join(", ")}</span>` : ""}</div></ha-card>`);
       return;
     }
     if (!this._stats) {
-      this.shadowRoot.innerHTML = `${STYLE}<ha-card class="${mode}"><div class="empty">
+      this._paint(`${STYLE}<ha-card class="${mode}"><div class="empty">
         <strong>${this._error ? "Statistiques illisibles" : "Lecture des statistiques…"}</strong>
-        ${this._error ? `<span>${esc(this._error)}</span>` : ""}</div></ha-card>`;
+        ${this._error ? `<span>${esc(this._error)}</span>` : ""}</div></ha-card>`);
       return;
     }
     const all = this._days();
@@ -2026,7 +2052,7 @@ class ZlinkyCard extends LinkyLook {
     const shown = all.slice(0, Math.max(1, Math.min(c.days, all.length)));
     this._all = all;
     if (this._selected >= all.length) this._selected = 0;
-    this.shadowRoot.innerHTML = `${STYLE}${ZL_STYLE}<ha-card class="${mode}"${hcHpStyle(c)}>
+    this._paint(`${STYLE}${ZL_STYLE}<ha-card class="${mode}"${hcHpStyle(c)}>
       ${this._message()}
       ${this._header(null)}
       ${this._zlHero(all[this._selected], all[this._selected + 1])}
@@ -2042,7 +2068,7 @@ class ZlinkyCard extends LinkyLook {
       ${c.show_power !== false ? this._power(shown) : ""}
       ${this._ecowatt()}
       ${this._zlFooter(all[1])}
-    </ha-card>`;
+    </ha-card>`);
     this._afterRender();
   }
 
