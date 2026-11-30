@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.10";
+const CARD_VERSION = "0.1.11";
 
 /* ---------------------------------------------------------------- données */
 
@@ -530,38 +530,6 @@ class LinkyLook extends HTMLElement {
       ${e !== null ? `<div class="evo ${e > 0 ? "up" : "down"}">${e > 0 ? "+" : ""}${fmt(e, 1)} %${evoSuffix}</div>` : ""}
       ${note ? `<div class="tile-n">${note}</div>` : ""}
     </div>`;
-  }
-
-  /** Semaine en cours (lundi à hier) comparée à la même période de la semaine dernière. */
-  _weekTiles(a, all) {
-    const DAY = 86400000;
-    const dayOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const today = dayOf(new Date());
-    const monday = new Date(today.getTime() - ((today.getDay() + 6) % 7) * DAY);
-    const prevMonday = new Date(monday.getTime() - 7 * DAY);
-    const short = (d) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
-    const cw = MED.num(a.current_week);
-    const lw = MED.num(a.last_week);
-    // Jours de la semaine en cours déjà publiés (données à J-1)
-    const inRange = (from, to) => all.filter((d) => d.date && d.total !== null && dayOf(d.date) >= from && dayOf(d.date) <= to);
-    const done = inRange(monday, today);
-    let cwNote = "";
-    let cwEvo = null;
-    if (!done.length) {
-      cwNote = "Pas encore de données (J-1)";
-    } else {
-      const lastDone = dayOf(done.reduce((m, d) => (d.date > m ? d.date : m), done[0].date));
-      const span = Math.round((lastDone - monday) / DAY);
-      const same = inRange(prevMonday, new Date(prevMonday.getTime() + span * DAY));
-      if (same.length === span + 1) {
-        const ref = same.reduce((t, d) => t + d.total, 0);
-        if (cw !== null && ref > 0) cwEvo = ((cw - ref) / ref) * 100;
-        cwNote = `Semaine dernière à date : ${fmt(ref, 0)} kWh`;
-      }
-    }
-    const sunday = new Date(monday.getTime() - DAY);
-    return `${this._tile("Semaine en cours", done.length ? fmt(cw, 0) : "—", "kWh", cwEvo, cwNote, cwEvo !== null ? " à date" : "")}
-      ${this._tile("Semaine dernière", fmt(lw, 0), "kWh", null, `Du ${short(prevMonday)} au ${short(sunday)}`)}`;
   }
 
   _tiles(a, all) {
@@ -1935,6 +1903,17 @@ class ZlinkyCard extends LinkyLook {
   /** Totaux et comparaisons jusqu'à hier (jours complets), au format des attributs de MyElectricalData :
    *  les cases les reprennent telles quelles. Une période de comparaison n'est retenue que si les statistiques
    *  la couvrent presque entièrement (au moins 90 % des jours) : pas de « 0 kWh » ni de « +88 % » trompeurs. */
+  /** Semaine en cours et semaine dernière : le compteur est lu en direct, aujourd'hui compte dans la semaine. */
+  _weekTiles(a) {
+    const short = (d) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+    const mon = a.week_monday, from = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() - 7), to = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() - 1);
+    const wEvo = a.current_week_done !== null && a.last_week_same ? ((a.current_week_done - a.last_week_same) / a.last_week_same) * 100 : null;
+    const wNote = a.current_week_done === null ? "aujourd'hui, en cours"
+      : wEvo !== null ? `Jusqu'à hier : ${fmt(a.current_week_done, 0)} kWh<br>Semaine dernière : ${fmt(a.last_week_same, 0)} kWh` : "aujourd'hui compris";
+    return this._tile("Semaine en cours", fmt(a.current_week, 0), "kWh", wEvo, wNote, wEvo !== null ? " jusqu'à hier" : "")
+      + this._tile("Semaine dernière", fmt(a.last_week, 0), "kWh", null, `Du ${short(from)} au ${short(to)}`);
+  }
+
   _aggregates(all) {
     const now = new Date();
     const today = new Date(ZL.dayOf(now).getTime() - ZL.DAY); // hier : dernier jour complet
@@ -1944,7 +1923,6 @@ class ZlinkyCard extends LinkyLook {
       if (!sel.length || sel.length < cover * span) return null;
       return sel.reduce((t, d) => t + d.total, 0);
     };
-    const monday = new Date(today.getTime() - ((today.getDay() + 6) % 7) * ZL.DAY);
     const y = now.getFullYear(), m = now.getMonth();
     const lastDayLy = new Date(y - 1, today.getMonth(), today.getDate());
     const evo = (cur, ref) => (cur !== null && ref ? ((cur - ref) / ref) * 100 : null);
@@ -1954,9 +1932,19 @@ class ZlinkyCard extends LinkyLook {
     const cyLy = sum(new Date(y - 1, 0, 1), lastDayLy, 0.9);
     const last30 = all.filter((d) => !d.today && d.hc !== null && d.hp !== null).slice(0, 30);
     const hcs = last30.reduce((t, d) => t + d.hc, 0), hps = last30.reduce((t, d) => t + d.hp, 0);
+    // semaine du lundi à maintenant (aujourd'hui compris) ; comparaison sur les jours complets seulement, donc pas le lundi.
+    // jours comptés au calendrier : une semaine de changement d'heure ne décale rien
+    const plus = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const day0 = ZL.dayOf(now), yest = plus(day0, -1), wMon = plus(day0, -((day0.getDay() + 6) % 7));
+    const wDone = yest >= wMon ? sum(wMon, yest) : null;
+    const wLive = all.find((d) => d.today)?.total ?? null;
+    const wSame = yest >= wMon && sum(wMon, yest, 1) !== null ? sum(plus(wMon, -7), plus(yest, -7), 1) : null;
     return {
-      current_week: sum(monday, today),
-      last_week: sum(new Date(monday.getTime() - 7 * ZL.DAY), new Date(monday.getTime() - ZL.DAY)),
+      week_monday: wMon,
+      current_week: wDone === null && wLive === null ? null : (wDone || 0) + (wLive || 0),
+      current_week_done: wDone,
+      last_week_same: wSame,
+      last_week: sum(plus(wMon, -7), plus(wMon, -1)),
       current_month: sum(new Date(y, m, 1), today),
       current_month_last_year: sum(new Date(y - 1, m, 1), new Date(y - 1, m + 1, 0), 0.9),
       last_month: lm,

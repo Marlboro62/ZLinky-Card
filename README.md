@@ -60,7 +60,7 @@ Même présentation que la [Carte Enedis Linky New](https://github.com/Marlboro6
 
 - **Aujourd'hui, en direct** : consommation depuis minuit, répartition heures creuses / heures pleines, coût, puissance actuelle, et écart avec hier à la même heure.
 - **Compteur en direct** : puissance apparente, puissance active des 30 dernières minutes et des 30 précédentes (chacune avec son interrupteur), courant, tension, pic du jour, tarif en cours avec son prix, chaque index (un par couleur et HC/HP en Tempo), total et part des heures creuses, qualité du lien Zigbee.
-- **Semaine, mois et année** jusqu'à hier, avec la projection du mois en cours.
+- **Semaine, mois et année** jusqu'à hier (la semaine en cours compte aussi aujourd'hui), avec la projection du mois en cours.
 - **Comparaison avec l'an dernier** seulement si les statistiques couvrent presque toute la période (au moins 90 % des jours) : pas de « 0 kWh » ni de pourcentage trompeur sur une installation récente.
 - **Jours précédents** : les flèches ‹ › de l'encadré du haut (ou un clic sur une barre du graphique) affichent un autre jour, avec sa consommation **heure par heure** ; « Aujourd'hui » revient au jour en cours.
 - **Détail du jour**, comme le tableau Énergie : énergie et coût de chaque index (en Tempo, ceux qui ont tourné ce jour-là), abonnement, total.
