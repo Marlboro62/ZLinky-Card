@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.11";
+const CARD_VERSION = "0.1.12";
 
 /* ---------------------------------------------------------------- données */
 
@@ -303,6 +303,9 @@ const HC_HP_COLORS = [
   { key: "hc_color", label: "Couleur des heures creuses (HC)", def: "#4a7bd8" },
   { key: "hp_color", label: "Couleur des heures pleines (HP)", def: "#d27333" },
   { key: "base_color", label: "Couleur des barres en Base (sans HC/HP)", def: "#4a7bd8" },
+  // Barre HC / HP du jour, en haut de la carte : deux couleurs au choix, quelle que soit la couleur Tempo
+  { key: "bar_hc_color", label: "Barre du jour : heures creuses", fallback: "hc_color", hint: "couleur HC, ou celle du jour Tempo" },
+  { key: "bar_hp_color", label: "Barre du jour : heures pleines", fallback: "hp_color", hint: "couleur HP, ou celle du jour Tempo" },
   // Couleurs selon la couleur Tempo du jour : sans réglage, celles des heures creuses / pleines ci-dessus
   ...["blue", "white", "red"].flatMap((t) =>
     ["hc", "hp"].map((k) => ({
@@ -1235,7 +1238,7 @@ function makeEditor(schema, labels, defaults, colors = []) {
       if (!this._colors) {
         const block = (c) => {
           const small = c.group === "tempo";
-          const def = c.fallback ? `couleur ${c.key.slice(0, 2).toUpperCase()} ci-dessus` : c.def;
+          const def = c.hint || (c.fallback ? `couleur ${c.key.slice(0, 2).toUpperCase()} ci-dessus` : c.def);
           return `
           <div class="med-color" data-key="${c.key}">
             <div class="med-color-t"><i></i>${esc(c.label)}</div>
@@ -2078,6 +2081,10 @@ class ZlinkyCard extends LinkyLook {
     const ref = live ? this._yesterdaySameTime : prev?.total;
     const evo = day.total !== null && ref > 0 ? ((day.total - ref) / ref) * 100 : null;
     const split = day.hc !== null && day.hp !== null && day.hc + day.hp > 0;
+    // deux couleurs choisies pour cette barre (bar_hc_color, bar_hp_color), sinon celles de la carte
+    const barHc = cssColor(this._config.bar_hc_color), barHp = cssColor(this._config.bar_hp_color);
+    const bg = (col) => (col ? `;background:${col}` : "");
+    const fg = (col) => (col ? ` style="color:color-mix(in srgb, ${col} 65%, var(--med-text))"` : "");
     const hcPct = split ? (day.hc / (day.hc + day.hp)) * 100 : 0;
     const when = day.date.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     return `<section class="hero">
@@ -2099,8 +2106,8 @@ class ZlinkyCard extends LinkyLook {
         ${live ? this._livePower() + this._tariff() : day.mp !== null ? `<div class="hero-p">Pic ${fmt(day.mp, 2)} kVA${day.mpOver ? " · dépassement" : ""}</div>` : ""}
       </div>
       ${split
-        ? `<div class="split${TEMPO[day.tempo] ? ` tb-${day.tempo}` : ""}"><div class="bar"><i class="hc" style="width:${hcPct}%"></i><i class="hp" style="width:${100 - hcPct}%"></i></div>
-           <div class="split-l"><span class="k-hc">Heures creuses ${fmt(day.hc, 2)} kWh</span><span class="k-hp">Heures pleines ${fmt(day.hp, 2)} kWh</span></div></div>`
+        ? `<div class="split${TEMPO[day.tempo] ? ` tb-${day.tempo}` : ""}"><div class="bar"><i class="hc" style="width:${hcPct}%${bg(barHc)}"></i><i class="hp" style="width:${100 - hcPct}%${bg(barHp)}"></i></div>
+           <div class="split-l"><span class="k-hc"${fg(barHc)}>Heures creuses ${fmt(day.hc, 2)} kWh</span><span class="k-hp"${fg(barHp)}>Heures pleines ${fmt(day.hp, 2)} kWh</span></div></div>`
         : ""}
       ${this._config.show_hc_ratio !== false ? this._hcRatio(day) : ""}
     </section>`;
