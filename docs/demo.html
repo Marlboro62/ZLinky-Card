@@ -63,7 +63,7 @@
     return out;
   };
   const build = () => {
-    const st = (s, a = {}) => ({ state: String(s), attributes: a, last_updated: String(Math.random()) });
+    const st = (s, a = {}) => ({ state: String(s), attributes: a, last_updated: new Date().toISOString() });
     const hourly = stats(midnight - DAY, now.getTime() - 10 * 60000, "hour");
     const states = {
       "sensor.demo_power": st(1240, { unit_of_measurement: "VA" }),

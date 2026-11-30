@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.12";
+const CARD_VERSION = "0.1.13-beta.1";
 
 /* ---------------------------------------------------------------- données */
 
@@ -467,7 +467,7 @@ class LinkyLook extends HTMLElement {
       <span class="pill-v">${t ? t.label : "Non publié"}</span></div>`;
   }
 
-  _header(pdl) {
+  _header(pdl, sub = "", right = "") {
     const c = this._config;
     const showTempo = c.show_tempo !== false;
     const info = TEMPO_INFO_IDS(c.tempo_info).map((id) => this._state(id)).find(Boolean);
@@ -481,9 +481,9 @@ class LinkyLook extends HTMLElement {
     return `<header>
       <div class="brand">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path class="house" d="M4 14.5 16 4l12 10.5V27a1.5 1.5 0 0 1-1.5 1.5h-5M10.5 28.5h-5A1.5 1.5 0 0 1 4 27V14.5"/><path class="bolt" d="M17.5 9 11 18h4.5l-1.5 8 7-10h-4.6z"/></svg>
-        <div><div class="title">${esc(c.title)}</div>${pdl && c.show_pdl !== false ? `<div class="sub">PDL ${pdl}</div>` : ""}</div>
+        <div><div class="title">${esc(c.title)}</div>${pdl && c.show_pdl !== false ? `<div class="sub">PDL ${pdl}</div>` : sub ? `<div class="sub">${sub}</div>` : ""}</div>
       </div>
-      ${showTempo ? `<div class="tempo">${this._pill(c.tempo_today, "Aujourd'hui")}${this._pill(c.tempo_tomorrow, "Demain")}</div>` : ""}
+      ${showTempo ? `<div class="tempo">${this._pill(c.tempo_today, "Aujourd'hui")}${this._pill(c.tempo_tomorrow, "Demain")}</div>` : right}
     </header>${quotas}`;
   }
 
@@ -1434,6 +1434,22 @@ const ZL_DEFAULTS = {
   voltage_entity: "",
   max_power_entity: "",
   lqi_entity: "",
+  // informations affichées, chacune avec son interrupteur
+  subtitle: "",
+  show_subtitle: true,
+  show_status: true,
+  live_minutes: 10,
+  show_power_now: true,
+  show_current: true,
+  show_voltage: true,
+  show_max_power: true,
+  show_tariff: true,
+  show_index_total: true,
+  show_index_hc: true,
+  show_lqi: true,
+  // une seule section « Compteur » (en direct + index), ou les deux sections séparées
+  meter_grouped: true,
+  meter_open: true,
   ccasn_entity: "",
   ccasn_prev_entity: "",
   show_ccasn: true,
@@ -1493,6 +1509,7 @@ ha-card { position: relative; display: block; }
 .zl-msg-x { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--med-line); background: var(--med-surface);
   color: var(--med-text); font-size: 1.3rem; line-height: 1; cursor: pointer; }
 .zl-msg-x:hover, .zl-msg-x:focus-visible { border-color: #f0a33a; outline: none; }
+.zl-status.on .dot { background: #22c55e; } .zl-status.old .dot { background: #f0a33a; }
 .zl-meter { margin: 10px 12px 0; display: grid; gap: 6px; }
 .zl-det { margin: 10px 12px 0; border: 1px solid var(--med-line); border-radius: 12px; overflow: hidden; }
 .zl-det table { width: 100%; border-collapse: collapse; font-size: calc(.82rem * var(--fs, 1)); }
@@ -1623,7 +1640,7 @@ class ZlinkyCard extends LinkyLook {
     const out = {
       power_entity: find(/apparent_power|sinsts|papp|puissance_apparente/i),
       tariff_entity: "",
-      // courant, tension, puissance maximale du jour (SMAXSN, pas celle de la veille SMAXSN-1), qualité du lien Zigbee
+      // courant, tension, puissance maximale du jour (SMAXSN, pas celle de la veille SMAXSN-1)
       current_entity: find(/irms1?$|rms_current|_iinst$|courant/i),
       voltage_entity: find(/urms1?$|rms_voltage|tension/i),
       max_power_entity: find(/smaxsn$|smaxn$|pmax$/i),
@@ -1633,7 +1650,6 @@ class ZlinkyCard extends LinkyLook {
       // messages du fournisseur ou du distributeur affichés par le compteur (MSG1, MSG2)
       message_entity: find(/message_?1$|msg_?1$/i),
       message2_entity: find(/message_?2$|msg_?2$/i),
-      lqi_entity: Object.keys(hass?.states || {}).find((id) => /(linky|lixee).*(linkquality|_lqi$)/i.test(id)) || "",
     };
     // Période en cours : le capteur dont l'état ressemble à « HP BLEU », « HCJB »… (Zigbee2MQTT nomme parfois
     // current_tarif le nom de l'option, TEMPO, et current_price la période en cours)
@@ -1675,6 +1691,8 @@ class ZlinkyCard extends LinkyLook {
     }
     // Contrat Tempo : couleurs des jours affichées (pastilles du graphique, détail), sauf si coupé dans la configuration
     if (ZL_TEMPO_PARTS.some((p) => c[p.conf]) && !("show_tempo" in (config || {}))) c.show_tempo = true;
+    // deux anciennes sections fermées au départ : la section regroupée l'est aussi
+    if (!("meter_open" in (config || {})) && c.live_open === false && c.index_open === false) c.meter_open = false;
     this._config = { ...c, days: Number(c.days || ZL_DEFAULTS.days) };
     this._baseConfig = this._config;
     this._sig = null;
@@ -1740,11 +1758,15 @@ class ZlinkyCard extends LinkyLook {
 
   connectedCallback() {
     clearInterval(this._tick);
+    clearInterval(this._minute);
     this._tick = setInterval(() => { if (this._hass) this._load(); }, ZL_RELOAD);
+    // « il y a … min » avance même quand le ZLinky n'envoie plus rien
+    this._minute = setInterval(() => this._render(false), 60000);
   }
 
   disconnectedCallback() {
     clearInterval(this._tick);
+    clearInterval(this._minute);
   }
 
   /** Ce qui est lu dans l'historique : index, puissance, prix du tableau Énergie. */
@@ -1819,7 +1841,8 @@ class ZlinkyCard extends LinkyLook {
       c.max_power_entity, c.lqi_entity, c.ccasn_entity, c.ccasn_prev_entity, c.message_entity, c.message2_entity,
       c.tempo_today, c.tempo_tomorrow, c.ecowatt];
     ids.push(c.message_test ? "test" : "", this._msgClosed || "");
-    return `${c.theme}|${this._hass?.themes?.darkMode}|${this._loadedAt}|` + ids.map((id) => this._state(id)?.last_updated || "-").join("|");
+    const minute = c.show_status !== false ? Math.floor(Date.now() / 60000) : "";
+    return `${minute}|${c.theme}|${this._hass?.themes?.darkMode}|${this._loadedAt}|` + ids.map((id) => this._state(id)?.last_updated || "-").join("|");
   }
 
   /** Jours, du plus récent (aujourd'hui, en direct) au plus ancien. Chaque jour garde la consommation de
@@ -2391,6 +2414,30 @@ class ZlinkyCard extends LinkyLook {
     </section>`;
   }
 
+  /** Ancienneté de la dernière mesure changée du ZLinky (puissance, courant, tension, index). */
+  _freshness() {
+    const c = this._config;
+    const at = Math.max(0, ...[c.power_entity, c.current_entity, c.voltage_entity, ...this._parts().map((p) => p.id)]
+      .map((id) => Date.parse(this._state(id)?.last_updated || "") || 0));
+    if (!at) return null;
+    const mins = Math.max(0, Math.floor((Date.now() - at) / 60000));
+    const ago = mins < 1 ? "à l'instant" : mins < 60 ? `il y a ${mins} min` : mins < 1440 ? `il y a ${Math.floor(mins / 60)} h` : `il y a ${Math.floor(mins / 1440)} j`;
+    return { on: mins < Math.max(1, Number(c.live_minutes) || ZL_DEFAULTS.live_minutes), ago };
+  }
+
+  /** En-tête : sous-titre, et pastille d'état à droite. En Tempo, la place est prise par les couleurs des jours :
+   *  l'état passe dans le sous-titre. */
+  _header() {
+    const c = this._config;
+    const fresh = c.show_status !== false ? this._freshness() : null;
+    const label = fresh?.on ? "En direct" : "Sans nouvelles";
+    const bits = c.show_subtitle !== false ? [esc(c.subtitle || "Compteur Linky")] : [];
+    if (fresh && c.show_tempo !== false) bits.push(`${label} · ${fresh.ago}`);
+    const right = fresh ? `<div class="pill zl-status ${fresh.on ? "on" : "old"}" title="Dernière mesure du ZLinky ${esc(fresh.ago)}">
+      <span class="dot"></span><span class="pill-l">${label}</span><span class="pill-v">${fresh.ago}</span></div>` : "";
+    return super._header(null, bits.join(" · "), right);
+  }
+
   /** Compteur en direct, comme l'ancien tableau de bord : puissance, courant, tension, pic du jour, tarif en cours
    *  et son prix, index (un par couleur et HC/HP en Tempo), total et part des heures creuses, qualité du lien. */
   _meter(prices) {
@@ -2401,10 +2448,10 @@ class ZlinkyCard extends LinkyLook {
       `<div class="zl-chip ${cls}"${title ? ` title="${esc(title)}"` : ""}><span>${esc(label)}</span><b>${value}</b></div>`;
     const live = [];
     const pw = this._state(c.power_entity);
-    if (pw) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`));
-    if (this._state(c.current_entity)) live.push(chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`));
-    if (this._state(c.voltage_entity)) live.push(chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`));
-    if (this._state(c.max_power_entity)) live.push(chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`));
+    if (pw && c.show_power_now !== false) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`));
+    if (c.show_current !== false && this._state(c.current_entity)) live.push(chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`));
+    if (c.show_voltage !== false && this._state(c.voltage_entity)) live.push(chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`));
+    if (c.show_max_power !== false && this._state(c.max_power_entity)) live.push(chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`));
     // puissance active moyenne de la demi-heure (CCASN) et de la précédente (CCASN-1), chacune avec son interrupteur
     if (c.show_ccasn !== false && this._state(c.ccasn_entity)) {
       live.push(chip("Puissance (30 min)", `${fmt(num(c.ccasn_entity), 0)} ${esc(unit(c.ccasn_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure en cours (CCASN)"));
@@ -2416,16 +2463,16 @@ class ZlinkyCard extends LinkyLook {
     const period = this._period();
     const pPrice = period && period.part && prices ? prices[period.part.key] : null;
     const tariffTxt = period ? `${esc(period.label)}${pPrice !== null && pPrice !== undefined ? ` · ${fmt(pPrice, 4)} €` : ""}` : "";
-    if (period) live.push(chip("Tarif", tariffTxt, period.kind ? `k-${period.kind}` : "", period.note));
+    if (period && c.show_tariff !== false) live.push(chip("Tarif", tariffTxt, period.kind ? `k-${period.kind}` : "", period.note));
     // index en kWh
     const idx = this._stats.parts.map((p) => ({ p, v: ZL.kwh(this._state(p.id)) })).filter((x) => x.v !== null);
     const name = (p) => (p.kind === "base" ? "Index" : `Index ${p.kind.toUpperCase()}${p.color ? ` ${TEMPO[p.color].label.toLowerCase()}` : ""}`);
     const index = idx.map(({ p, v }) => chip(name(p), `${fmt(v, 0)} kWh`, `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`, p.id));
     const total = idx.reduce((t, x) => t + x.v, 0);
     const hc = idx.filter((x) => x.p.kind === "hc").reduce((t, x) => t + x.v, 0);
-    if (idx.length > 1) index.push(chip("Total", `${fmt(total, 0)} kWh`));
-    if (idx.some((x) => x.p.kind === "hc") && total > 0) index.push(chip("Part HC (index)", `${fmt((hc / total) * 100, 1)} %`, "k-hc"));
-    if (this._state(c.lqi_entity)) live.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`));
+    if (idx.length > 1 && c.show_index_total !== false) index.push(chip("Total", `${fmt(total, 0)} kWh`));
+    if (c.show_index_hc !== false && idx.some((x) => x.p.kind === "hc") && total > 0) index.push(chip("Part HC (index)", `${fmt((hc / total) * 100, 1)} %`, "k-hc"));
+    if (c.show_lqi !== false && this._state(c.lqi_entity)) live.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`));
     if (!live.length && !index.length) return "";
     const section = (key, title, chips, summary) => {
       if (!chips.length || c[`show_${key}`] === false) return "";
@@ -2440,6 +2487,17 @@ class ZlinkyCard extends LinkyLook {
     // résumé affiché quand la section est rabattue
     const liveSum = [pw ? `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}` : "", tariffTxt].filter(Boolean).join(" · ");
     const indexSum = idx.length > 1 ? `Total ${fmt(total, 0)} kWh` : idx.length ? `${fmt(idx[0].v, 0)} kWh` : "";
+    if (c.meter_grouped !== false) {
+      const rows = [c.show_live !== false ? live : [], c.show_index !== false ? index : []].filter((r) => r.length);
+      if (!rows.length) return "";
+      const open = this._isOpen("meter");
+      return `<section class="zl-meter"><div class="zl-fold${open ? " open" : ""}">
+        <button class="zl-fold-h" data-fold="meter" aria-expanded="${open}">
+          <span class="zl-fold-c" aria-hidden="true">›</span><span>Compteur</span>${open ? "" : `<em>${(c.show_live !== false && liveSum) || indexSum}</em>`}
+        </button>
+        ${open ? rows.map((r) => `<div class="zl-row">${r.join("")}</div>`).join("") : ""}
+      </div></section>`;
+    }
     return `<section class="zl-meter">
       ${section("live", "En direct", live, liveSum)}
       ${section("index", "Index du compteur", index, indexSum)}
@@ -2570,6 +2628,23 @@ const ZL_SCHEMA = [
   { name: "title", selector: { text: {} } },
   SCHEMA.find((s) => s.name === "days"),
   { name: "subscribed_power", selector: { number: { min: 3, max: 36, step: 3, mode: "box", unit_of_measurement: "kVA" } } },
+  // bloc dépliable de l'éditeur : un interrupteur par information
+  { type: "expandable", name: "", flatten: true, title: "Informations affichées (afficher / cacher)", schema: [
+    { name: "show_subtitle", selector: { boolean: {} } },
+    { name: "subtitle", selector: { text: {} } },
+    { name: "show_status", selector: { boolean: {} } },
+    { name: "live_minutes", selector: { number: { min: 1, max: 60, step: 1, mode: "box", unit_of_measurement: "min" } } },
+    { name: "show_power_now", selector: { boolean: {} } },
+    { name: "show_current", selector: { boolean: {} } },
+    { name: "show_voltage", selector: { boolean: {} } },
+    { name: "show_max_power", selector: { boolean: {} } },
+    { name: "show_tariff", selector: { boolean: {} } },
+    { name: "show_index_total", selector: { boolean: {} } },
+    { name: "show_index_hc", selector: { boolean: {} } },
+    { name: "show_lqi", selector: { boolean: {} } },
+  ] },
+  { name: "meter_grouped", selector: { boolean: {} } },
+  { name: "meter_open", selector: { boolean: {} } },
   { name: "show_meter", selector: { boolean: {} } },
   { name: "show_details", selector: { boolean: {} } },
   { name: "show_hc_ratio", selector: { boolean: {} } },
@@ -2614,7 +2689,21 @@ const ZL_LABELS = {
   current_entity: "Courant du ZLinky (IRMS1, facultatif)",
   voltage_entity: "Tension du ZLinky (URMS1, facultatif)",
   max_power_entity: "Puissance maximale du jour (SMAXSN, facultatif)",
-  lqi_entity: "Qualité du lien Zigbee (linkquality, facultatif)",
+  lqi_entity: "Qualité du lien Zigbee (linkquality, facultatif : donnée de diagnostic)",
+  show_subtitle: "Sous-titre sous le titre de la carte",
+  subtitle: "Texte du sous-titre (vide : « Compteur Linky »)",
+  show_status: "État « En direct · il y a … min » (à droite, ou dans le sous-titre avec Tempo)",
+  live_minutes: "« En direct » si une mesure a changé depuis moins de … minutes",
+  show_power_now: "Puissance",
+  show_current: "Courant",
+  show_voltage: "Tension",
+  show_max_power: "Pic du jour",
+  show_tariff: "Tarif en cours et son prix",
+  show_index_total: "Total des index",
+  show_index_hc: "Part des heures creuses (index)",
+  show_lqi: "Qualité du lien Zigbee (LQI)",
+  meter_grouped: "Une seule section « Compteur » (en direct et index) ; coupé : deux sections séparées",
+  meter_open: "Section « Compteur » ouverte au départ (rabattable d'un clic sur la carte)",
   ccasn_entity: "Puissance active moyenne sur 30 minutes (CCASN, facultatif)",
   show_ccasn: "Afficher la puissance des 30 dernières minutes",
   ccasn_prev_entity: "Puissance active des 30 minutes précédentes (CCASN-1, facultatif)",

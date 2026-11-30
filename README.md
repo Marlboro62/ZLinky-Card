@@ -127,7 +127,11 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `tariff_entity` | Période tarifaire en cours (LTARF ou PTEC) : affichée avec son prix, et couleur Tempo du jour | — |
 | `current_entity`, `voltage_entity` | Courant (IRMS1) et tension (URMS1) | — |
 | `max_power_entity` | Puissance maximale du jour (SMAXSN) | — |
-| `lqi_entity` | Qualité du lien Zigbee (linkquality) | — |
+| `lqi_entity`, `show_lqi` | Qualité du lien Zigbee (linkquality, donnée de diagnostic : n'est plus choisie toute seule à l'ajout de la carte), et son interrupteur | —, `true` |
+| `show_subtitle`, `subtitle` | Sous-titre sous le titre, et son texte | `true`, « Compteur Linky » |
+| `show_status`, `live_minutes` | État « En direct · il y a … min » (ou « Sans nouvelles ») : à droite, ou dans le sous-titre avec Tempo ; délai en minutes | `true`, `10` |
+| `show_power_now`, `show_current`, `show_voltage`, `show_max_power`, `show_tariff`, `show_index_total`, `show_index_hc` | Un interrupteur par information du compteur (dans l'éditeur : « Informations affichées ») | `true` |
+| `meter_grouped`, `meter_open` | Une seule section « Compteur » (en direct et index), ouverte au départ ; `meter_grouped: false` garde les deux sections séparées | `true` |
 | `ccasn_entity`, `show_ccasn` | Puissance active moyenne de la demi-heure (CCASN), et son interrupteur | —, `true` |
 | `ccasn_prev_entity`, `show_ccasn_prev` | Puissance active de la demi-heure précédente (CCASN-1), et son interrupteur | —, `true` |
 | `show_meter` | Bloc « compteur en direct » | `true` |
