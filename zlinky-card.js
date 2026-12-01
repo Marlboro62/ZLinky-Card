@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.13-beta.2";
+const CARD_VERSION = "0.1.13-beta.3";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1385,15 +1385,13 @@ const ZL = {
   },
   /** Prix d'une statistique dans le tableau Énergie : nombre fixe ou entité de prix (on cherche partout,
    *  la structure des préférences a changé selon les versions de Home Assistant). */
-  energyPrice(prefs, statId, hass) {
+  energySource(prefs, statId) {
     let found = null;
     const walk = (o) => {
       if (found !== null || !o || typeof o !== "object") return;
       if (Array.isArray(o)) return o.forEach(walk);
       if (o.stat_energy_from === statId || o.stat_energy === statId) {
-        const n = positivePrice(o.number_energy_price);
-        const e = o.entity_energy_price ? positivePrice(hass?.states?.[o.entity_energy_price]?.state) : null;
-        found = e ?? n;
+        found = { number: positivePrice(o.number_energy_price), entity: o.entity_energy_price || null, statCost: o.stat_cost || null };
         return;
       }
       Object.values(o).forEach(walk);
@@ -1775,7 +1773,7 @@ class ZlinkyCard extends LinkyLook {
   _dataKey() {
     const c = this._config;
     return JSON.stringify([this._parts().map((p) => p.id), c.show_power !== false ? c.power_entity : "",
-      !!(c.show_cost && c.energy_prices !== false)]);
+      !!(c.show_cost && c.energy_prices !== false), c.price_prefix]);
   }
 
   /** Index lus : Tempo (jusqu'à 6), sinon HC et HP, sinon Base. */
@@ -1827,7 +1825,8 @@ class ZlinkyCard extends LinkyLook {
       if (this._config.show_cost && this._config.energy_prices !== false) {
         prefs = await zlShared("prix", ttl, () => this._hass.callWS({ type: "energy/get_prefs" })).catch(() => null);
       }
-      this._stats = { daily: daily || {}, hourly: hourly || {}, power: power?.[pw] || [], prefs, parts, at: now };
+      const costs = prefs ? await this._loadCosts(call, parts, prefs, yearStart, yesterday, ttl) : null;
+      this._stats = { costs, daily: daily || {}, hourly: hourly || {}, power: power?.[pw] || [], prefs, parts, at: now };
       this._error = null;
     } catch (e) {
       this._error = e?.message || String(e);
@@ -1896,6 +1895,22 @@ class ZlinkyCard extends LinkyLook {
     }
     this._yesterdaySameTime = sameTime;
     this._activePart = s.parts.length > 1 ? active : null;
+    // Coûts enregistrés par Home Assistant (seulement si l'index n'a pas de prix à lui, voir _loadCosts)
+    for (const [k, id] of Object.entries(s.costs?.ids || {})) {
+      const put = (d, v) => { d.partCosts = d.partCosts || {}; d.partCosts[k] = (d.partCosts[k] || 0) + v; };
+      for (const row of s.costs.daily[id] || []) {
+        const d = ZL.dayOf(ZL.start(row));
+        if (d < today && Number.isFinite(row.change) && byDay.has(ZL.key(d))) put(byDay.get(ZL.key(d)), row.change);
+      }
+      let lastCost = null;
+      for (const row of s.costs.hourly[id] || []) {
+        if (ZL.start(row) >= today && Number.isFinite(row.change)) put(t, row.change);
+        lastCost = row;
+      }
+      // depuis la dernière heure enregistrée (pas au-delà de minuit : ce serait le coût d'hier)
+      const cur = Number(this._state(id)?.state);
+      if (lastCost && Number.isFinite(cur) && Number.isFinite(lastCost.state) && ZL.start(lastCost).getTime() + 3600000 >= today.getTime()) put(t, Math.max(0, cur - lastCost.state));
+    }
     // Pic de puissance apparente par jour
     const unit = this._state(this._config.power_entity)?.attributes?.unit_of_measurement;
     const subPower = MED.num(this._config.subscribed_power);
@@ -1985,27 +2000,83 @@ class ZlinkyCard extends LinkyLook {
     };
   }
 
+  /** Prix de chaque index dans le tableau Énergie. shared : index qui se partagent un même capteur de prix (« prix actuel »).
+   *  Ce capteur donne le prix du moment, pas celui de l'index ni celui des jours passés : il ne sert pas au calcul. */
+  _energySources(parts, prefs) {
+    const sources = {}, count = {}, shared = new Set();
+    for (const p of parts) {
+      const src = prefs ? ZL.energySource(prefs, p.id) : null;
+      sources[p.key] = src;
+      if (src?.entity) count[src.entity] = (count[src.entity] || 0) + 1;
+    }
+    for (const p of parts) if (count[sources[p.key]?.entity] > 1) shared.add(p.key);
+    return { sources, shared };
+  }
+
+  /** Prix Tempo propre à un index : capteurs price_prefix, sinon ceux d'EDF ou de MyElectricalData s'ils existent. */
+  _tempoPrice(part) {
+    for (const pre of new Set([this._config.price_prefix, "sensor.edf_tempo_price_", "sensor.myelectricaldata_tempo_price_"])) {
+      const v = pre ? positivePrice(this._state(`${pre}${part.color}_${part.kind}`)?.state) : null;
+      if (v !== null) return v;
+    }
+    return null;
+  }
+
+  /** Coûts enregistrés par Home Assistant (au prix de chaque instant), pour les seuls index sans prix utilisable :
+   *  capteur de prix partagé, et pas de prix saisi ni de prix Tempo. */
+  async _loadCosts(call, parts, prefs, yearStart, yesterday, ttl) {
+    const { sources, shared } = this._energySources(parts, prefs);
+    const manual = manualPrices(this._config);
+    const need = parts.filter((p) => shared.has(p.key) && !(manual && !p.color && (p.kind === "base" ? manual.base : manual[p.kind]) !== null)
+      && !(p.color && this._tempoPrice(p) !== null));
+    if (!need.length) return null;
+    const info = await zlShared("cout-capteurs", ttl, () => this._hass.callWS({ type: "energy/info" })).catch(() => null);
+    const ids = {};
+    for (const p of need) {
+      const id = sources[p.key].statCost || info?.cost_sensors?.[p.id];
+      if (id) ids[p.key] = id;
+    }
+    const list = Object.values(ids);
+    if (!list.length) return null;
+    const k = list.join(",");
+    const daily = await zlShared(`couts-jours|${k}`, ttl, () => call(yearStart, "day", ["change"], list)).catch(() => null);
+    const hourly = await zlShared(`couts-heures|${k}`, ttl, () => call(yesterday, "hour", ["change", "state"], list)).catch(() => null);
+    return daily && hourly ? { ids, daily, hourly } : null;
+  }
+
+  /** Coût d'un index pour un jour : énergie × prix de l'index, sinon coût enregistré par Home Assistant, sinon null. */
+  _partDayCost(d, part, prices) {
+    const price = prices?.[part.key];
+    if (price !== null && price !== undefined) return (d.parts?.[part.key] || 0) * price;
+    return d.partCosts?.[part.key] ?? null;
+  }
+
   /** Prix de chaque index : saisi dans la carte (HC, HP, Base) d'abord, puis tableau Énergie, puis, pour Tempo,
    *  les capteurs de prix Tempo (price_prefix, comme la carte Enedis Linky New). */
   _partPrices() {
     const c = this._config;
     const manual = manualPrices(c);
     const prefs = c.energy_prices !== false ? this._stats?.prefs : null;
+    const { sources, shared } = this._energySources(this._stats.parts, prefs);
     const out = {};
     const used = new Set();
+    this._livePrice = null;
     for (const part of this._stats.parts) {
       let price = null, from = null;
       if (manual && !part.color) {
         price = part.kind === "base" ? manual.base : manual[part.kind];
         from = "card";
       }
-      if (price === null && prefs) { price = ZL.energyPrice(prefs, part.id, this._hass); from = "energy"; }
-      if (price === null && part.color) {
-        price = MED.num(this._state(`${c.price_prefix}${part.color}_${part.kind}`)?.state);
-        from = "tempo";
+      const src = sources[part.key];
+      if (price === null && src) {
+        const now = src.entity ? positivePrice(this._state(src.entity)?.state) : null;
+        if (shared.has(part.key)) this._livePrice = now;
+        else { price = now ?? src.number; from = "energy"; }
       }
+      if (price === null && part.color) { price = this._tempoPrice(part); from = "tempo"; }
       out[part.key] = price;
       if (price !== null) used.add(from);
+      else if (this._stats.costs?.ids[part.key]) used.add("cost");
     }
     this._priceSource = [...used];
     return out;
@@ -2017,8 +2088,9 @@ class ZlinkyCard extends LinkyLook {
     for (const part of this._stats.parts) {
       const v = d.parts[part.key];
       if (!v) continue;
-      if (prices[part.key] === null || prices[part.key] === undefined) return null;
-      cost += v * prices[part.key];
+      const x = this._partDayCost(d, part, prices);
+      if (x === null) return null;
+      cost += x;
       any = true;
     }
     return any ? cost : d.total === 0 ? 0 : null;
@@ -2200,10 +2272,10 @@ class ZlinkyCard extends LinkyLook {
       const v = day.parts?.[part.key] || 0;
       // en Tempo, seuls les index qui ont tourné ce jour-là ; en HC/HP et Base, toujours
       if (!v && part.color) continue;
-      const price = prices ? prices[part.key] : null;
+      const cost = prices ? this._partDayCost(day, part, prices) : null;
       const name = part.kind === "base" ? "Base" : `${part.kind === "hc" ? "Heures creuses" : "Heures pleines"}${part.color ? ` · ${TEMPO[part.color].label}` : ""}`;
       rows.push(`<tr><td><i class="zl-sw k-${part.kind}${part.color ? ` tb-${part.color}` : ""}"></i>${esc(name)}</td>
-        <td>${fmt(v, 2)} kWh</td><td>${price !== null && price !== undefined ? euro(v * price) : "—"}</td></tr>`);
+        <td>${fmt(v, 2)} kWh</td><td>${cost !== null ? euro(cost) : "—"}</td></tr>`);
     }
     if (day.sub) rows.push(`<tr><td><i class="zl-sw zl-sub"></i>Abonnement${day.today ? " (au prorata de l'heure)" : ""}</td><td>0 kWh</td><td>${euro(day.sub)}</td></tr>`);
     if (!rows.length) return "";
@@ -2463,7 +2535,7 @@ class ZlinkyCard extends LinkyLook {
     }
     // tarif en cours et son prix (index de la période en cours)
     const period = this._period();
-    const pPrice = period && period.part && prices ? prices[period.part.key] : null;
+    const pPrice = period && period.part && prices ? prices[period.part.key] ?? this._livePrice : null;
     const tariffTxt = period ? `${esc(period.label)}${pPrice !== null && pPrice !== undefined ? ` · ${fmt(pPrice, 4)} €` : ""}` : "";
     // prix du kWh par index ; en Tempo, seulement ceux de la couleur en cours
     const color = period?.part?.color || zlColor(this._state(c.tempo_today)?.state);
@@ -2606,7 +2678,7 @@ class ZlinkyCard extends LinkyLook {
     const bits = ["Données du ZLinky en direct (statistiques Home Assistant)"];
     if (this._config.show_cost) {
       const abo = this._subscription ? `abonnement compris (${euro(this._subscription)}/mois)` : "hors abonnement";
-      const src = { card: "saisi dans la carte", energy: "du tableau Énergie", tempo: "Tempo du jour" };
+      const src = { card: "saisi dans la carte", energy: "du tableau Énergie", tempo: "Tempo de chaque index", cost: "enregistré par Home Assistant" };
       const from = (this._priceSource || []).map((k) => src[k]).filter(Boolean);
       bits.push(!from.length || (yesterday && yesterday.total && yesterday.cost === null)
         ? "prix introuvables pour certains index, coûts masqués"
