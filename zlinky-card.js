@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.13";
+const CARD_VERSION = "0.1.14-beta.1";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1566,6 +1566,9 @@ ha-card.light .zl-ratio b { color: var(--med-hc-text, #2f5fb8); }
 .zl-chip b { font-size: calc(.86rem * var(--fs, 1)); font-weight: 700; white-space: nowrap; }
 .zl-chip.k-hc { border-color: color-mix(in srgb, var(--med-hc) 55%, var(--med-line)); }
 .zl-chip.k-hp { border-color: color-mix(in srgb, var(--med-hp) 55%, var(--med-line)); }
+/* contrat Base : l'index à la couleur des barres (base_color, sinon la couleur HC), comme sur Gaz et Eau */
+.zl-chip.k-base { border-color: color-mix(in srgb, var(--med-base, var(--med-hc)) 55%, var(--med-line)); }
+.zl-chip.k-base b { color: color-mix(in srgb, var(--med-base, var(--med-hc)) 65%, var(--med-text)); }
 .zl-chip.k-hc b { color: var(--med-hc-text, #8fb0f0); }
 .zl-chip.k-hp b { color: var(--med-hp-text, #eaa070); }
 ha-card.light .zl-chip.k-hc b { color: var(--med-hc-text, #2f5fb8); }
@@ -2572,7 +2575,10 @@ class ZlinkyCard extends LinkyLook {
     const liveSum = [pw ? `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}` : "", tariffTxt].filter(Boolean).join(" · ");
     const indexSum = idx.length > 1 ? `Total ${fmt(total, 0)} kWh` : idx.length ? `${fmt(idx[0].v, 0)} kWh` : "";
     if (c.meter_grouped !== false) {
-      const chips = [...(c.show_live !== false ? live : []), ...(c.show_index !== false ? index : []), ...(c.show_live !== false ? lqi : [])];
+      // contrat Base (un seul index) : l'index en premier, comme sur Gaz et Eau ; sinon la puissance et le tarif d'abord
+      const shownLive = c.show_live !== false ? live : [], shownIndex = c.show_index !== false ? index : [];
+      const base = this._stats.parts.length === 1 && this._stats.parts[0].kind === "base";
+      const chips = [...(base ? [...shownIndex, ...shownLive] : [...shownLive, ...shownIndex]), ...(c.show_live !== false ? lqi : [])];
       if (!chips.length) return "";
       const open = this._isOpen("meter");
       return `<section class="zl-meter"><div class="zl-fold${open ? " open" : ""}">
