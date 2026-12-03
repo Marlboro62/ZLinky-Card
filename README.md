@@ -140,6 +140,7 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `show_scale` | Échelle des graphiques (jours et heure par heure) : valeurs en kWh à gauche et lignes horizontales | `true` |
 | `chart_split` | Tempo : chaque barre du graphique est découpée par index réel (bleu, blanc, rouge ; HC claire, HP foncée) au lieu de prendre la couleur du jour ; la nuit appartient au jour Tempo de la veille | `true` |
 | `chart_totals` | Total au-dessus des barres, seulement quand elles sont assez larges (7 jours sur un téléphone) | `true` |
+| `temperature_entity` | Température extérieure (capteur avec statistiques, `state_class: measurement`) : courbe en pointillés de la moyenne du jour sur l'historique, sur sa propre échelle ; minimum et maximum au survol d'une barre | — |
 | `show_power_curve` | Ligne de la puissance apparente (`power_entity`, SINSTS) par-dessus le graphique heure par heure, de 0 h à maintenant : lissée (moyenne par 10 minutes), avec la puissance actuelle dans le titre et un point qui bat au bout ; puissance moyenne et pic de chaque heure dans la bulle | `false` |
 | `show_live`, `show_index`, `show_totals`, `show_chart` | Afficher ou masquer complètement les sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » | `true` |
 | `live_open`, `index_open`, `totals_open`, `chart_open` | Sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » ouvertes au départ ; un clic sur leur titre les rabat (choix retenu par le navigateur) | `true` |

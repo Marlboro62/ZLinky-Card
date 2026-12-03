@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.14";
+const CARD_VERSION = "0.1.15";
 
 /* ---------------------------------------------------------------- données */
 
@@ -627,6 +627,8 @@ class LinkyLook extends HTMLElement {
         return `${sel}${body}<rect class="hit" data-i="${d.i}" data-tip="d:${k}" x="${k * slot}" y="0" width="${slot}" height="${H}"/>`;
       })
       .join("");
+    const tc = this._config.temperature_entity && this._stats?.temps ? tempCurve(this._stats.temps, chrono, slot, H) : null;
+    if (tc) tips.forEach((t, k) => { if (tc.at[k]) t.temp = tempText(tc.at[k]); });
     this._tips = { ...(this._tips || {}), d: tips };
     // total au-dessus de chaque barre : affiché seulement si les barres sont assez larges (mesuré après l'affichage)
     const totals = this._config.chart_totals !== false
@@ -655,8 +657,8 @@ class LinkyLook extends HTMLElement {
     }
     return `<section class="chart${scale.gutter ? " scaled" : ""}${split ? " by-index" : ""}">
       <div class="chart-h"><span>${n} derniers jours${scale.gutter ? " · kWh" : ""}</span>
-        <span class="legend">${legend}</span></div>
-      <div class="plot" data-chart="d" data-n="${n}">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation des ${n} derniers jours">${scale.grid}${bars}</svg>${totals}<div class="tip" hidden></div></div>
+        <span class="legend">${legend}${tc ? tc.legend : ""}</span></div>
+      <div class="plot" data-chart="d" data-n="${n}">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation des ${n} derniers jours">${scale.grid}${bars}${tc ? tc.path : ""}</svg>${totals}<div class="tip" hidden></div></div>
       <div class="days" style="grid-template-columns:repeat(${n},1fr)">${labels}</div>
     </section>`;
   }
@@ -684,6 +686,7 @@ class LinkyLook extends HTMLElement {
     const showTotal = t.total !== null && t.total !== undefined && (t.lines.length !== 1 || t.cost);
     return `<b>${esc(t.title)}</b>${t.lines.map((l) => `<span><i class="sw ${l.cls}"></i>${esc(l.label)}<em>${fmt(l.v, 2)} kWh</em></span>`).join("")}
       ${showTotal ? `<span class="tip-t">Total<em>${fmt(t.total, 2)} kWh${t.cost ? ` · ${t.cost}` : ""}</em></span>` : ""}
+      ${t.temp ? `<span class="tip-t"><i class="sw k-tmp"></i>Température<em>${esc(t.temp)}</em></span>` : ""}
       ${(t.extra || []).map((l, i) => `<span${i ? "" : ' class="tip-t"'}><i class="sw k-pw"></i>${esc(l.label)}<em>${esc(l.txt)}</em></span>`).join("")}`;
   }
 
@@ -971,6 +974,9 @@ ${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart.by-ind
 .plot.tot-on { margin-top: 10px; }
 /* courbe de puissance (show_power_curve) : échelle en kVA à droite, point en direct au bout de la courbe */
 .zl-hours.with-pw svg { height: 110px; overflow: visible; }
+.chart .tcurve { fill: none; stroke: var(--med-text); stroke-width: 2; stroke-dasharray: 5 3; stroke-linecap: round; stroke-linejoin: round; opacity: .75; pointer-events: none; }
+.legend i.k-tmp { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed var(--med-text); background: none; opacity: .75; vertical-align: middle; }
+.legend .tmp-l { margin-left: 8px; color: var(--med-muted); }
 .chart .pcurve { fill: none; stroke: var(--zl-curve, #d946ef); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
   filter: drop-shadow(0 0 3px var(--zl-curve, #d946ef)); }
 .plot .pdot { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--zl-curve, #d946ef); pointer-events: none;
@@ -991,6 +997,7 @@ ${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart.by-ind
 .plot .tip em { margin-left: auto; padding-left: 10px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
 .plot .tip .tip-t { border-top: 1px solid var(--med-line); padding-top: 4px; margin-top: 2px; font-weight: 600; }
 .plot .tip .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--med-muted); }
+.plot .tip .sw.k-tmp { height: 0; border-radius: 0; border-top: 2px dashed var(--med-text); background: none; }
 .plot .tip .sw.k-hc { background: var(--med-hc); } .plot .tip .sw.k-hp { background: var(--med-hp); }
 ${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.chart:not(.by-index) .tip .sw.k-${k}.tb-${t} { background: var(--med-${k}-${t}, var(--med-${k})); }`)).join("\n")}
 .day { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px;
@@ -1420,6 +1427,44 @@ const zlEnergyIds = (hass) =>
     .filter(([id, st]) => id.startsWith("sensor.") && /^(k|M)?Wh$/.test(String(st.attributes?.unit_of_measurement || "")))
     .map(([id]) => id);
 
+/** Température extérieure du jour (statistiques de Home Assistant : moyenne, minimum, maximum) en courbe
+ *  par-dessus l'historique, sur sa propre échelle (bande haute du graphique). Jours sans statistiques : trou. */
+const tempCurve = (rows, chrono, slot, H) => {
+  const keyOf = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const byDay = new Map((rows || []).map((r) => {
+    let t = typeof r.start === "number" ? r.start : Date.parse(r.start);
+    if (t < 1e12) t *= 1000;
+    return [keyOf(new Date(t)), r];
+  }));
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+  const at = chrono.map((d) => {
+    const r = d.date ? byDay.get(keyOf(d.date)) : null;
+    const m = num(r?.mean);
+    return m === null ? null : { mean: m, min: num(r.min), max: num(r.max) };
+  });
+  const ok = at.filter(Boolean);
+  if (!ok.length) return { empty: true, at, path: "", legend: '<span class="tmp-l">Température : pas de statistiques</span>' };
+  let lo = Math.min(...ok.map((p) => p.mean)), hi = Math.max(...ok.map((p) => p.mean));
+  if (hi - lo < 4) { const c = (hi + lo) / 2; lo = c - 2; hi = c + 2; }
+  const y = (v) => H * 0.08 + (1 - (v - lo) / (hi - lo)) * H * 0.55;
+  let d = "", pen = false;
+  at.forEach((p, k) => {
+    if (!p) { pen = false; return; }
+    d += `${pen ? "L" : "M"}${((k + 0.5) * slot).toFixed(2)} ${y(p.mean).toFixed(2)}`;
+    pen = true;
+  });
+  const f = (v) => Number(v).toLocaleString("fr-FR", { maximumFractionDigits: 0 });
+  const mn = Math.min(...ok.map((p) => p.mean)), mx = Math.max(...ok.map((p) => p.mean));
+  return {
+    at,
+    path: `<path class="tcurve" vector-effect="non-scaling-stroke" d="${d}"/>`,
+    legend: `<i class="k-tmp"></i>Temp. moy. ${f(mn)} à ${f(mx)} °C`,
+  };
+};
+/** Texte d'une température du jour : moyenne, minimum et maximum. */
+const tempText = (t) => (t ? `${t.mean.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} °C${t.min !== null && t.max !== null
+  ? ` (${t.min.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} à ${t.max.toLocaleString("fr-FR", { maximumFractionDigits: 1 })})` : ""}` : "");
+
 const ZL_DEFAULTS = {
   title: "ZLinky",
   days: 14,
@@ -1462,6 +1507,7 @@ const ZL_DEFAULTS = {
   show_scale: true,
   chart_split: true,
   chart_totals: true,
+  temperature_entity: "",
   show_power_curve: false,
   // sections rabattables : affichées ou masquées, puis ouvertes au départ (l'état choisi est retenu par le navigateur)
   show_live: true,
@@ -1776,7 +1822,7 @@ class ZlinkyCard extends LinkyLook {
   _dataKey() {
     const c = this._config;
     return JSON.stringify([this._parts().map((p) => p.id), c.show_power !== false ? c.power_entity : "",
-      !!(c.show_cost && c.energy_prices !== false), c.price_prefix]);
+      !!(c.show_cost && c.energy_prices !== false), c.price_prefix, c.temperature_entity]);
   }
 
   /** Index lus : Tempo (jusqu'à 6), sinon HC et HP, sinon Base. */
@@ -1824,12 +1870,15 @@ class ZlinkyCard extends LinkyLook {
         const from = new Date(ZL.dayOf(now).getTime() - 31 * ZL.DAY);
         power = await zlShared(`pic|${pw}`, ttl, () => call(from, "day", ["max"], [pw])).catch(() => null);
       }
+      // température extérieure par jour (moyenne, minimum, maximum), pour la courbe de l'historique
+      const te = this._config.temperature_entity;
+      const temps = te ? await zlShared(`temp|${te}`, ttl, () => call(new Date(ZL.dayOf(now).getTime() - 32 * ZL.DAY), "day", ["mean", "min", "max"], [te])).catch(() => null) : null;
       let prefs = null;
       if (this._config.show_cost && this._config.energy_prices !== false) {
         prefs = await zlShared("prix", ttl, () => this._hass.callWS({ type: "energy/get_prefs" })).catch(() => null);
       }
       const costs = prefs ? await this._loadCosts(call, parts, prefs, yearStart, yesterday, ttl) : null;
-      this._stats = { costs, daily: daily || {}, hourly: hourly || {}, power: power?.[pw] || [], prefs, parts, at: now };
+      this._stats = { costs, daily: daily || {}, hourly: hourly || {}, power: power?.[pw] || [], temps: te ? temps?.[te] || [] : null, prefs, parts, at: now };
       this._error = null;
     } catch (e) {
       this._error = e?.message || String(e);
@@ -2750,6 +2799,7 @@ const ZL_FIELDS = [
   { name: "show_scale", selector: { boolean: {} } },
   { name: "chart_split", selector: { boolean: {} } },
   { name: "chart_totals", selector: { boolean: {} } },
+  { name: "temperature_entity", selector: { entity: { domain: "sensor", device_class: "temperature" } } },
   { name: "show_power_curve", selector: { boolean: {} } },
   { name: "show_live", selector: { boolean: {} } },
   { name: "live_open", selector: { boolean: {} } },
@@ -2793,7 +2843,7 @@ const ZL_BLOCKS = (grouped) => [
     "show_power_now", "show_current", "show_voltage", "show_max_power", "show_ccasn", "show_ccasn_prev", "show_tariff", "show_price",
     ...(grouped ? ["show_index"] : ["show_index", "index_open"]), "show_index_total", "show_index_hc", "show_lqi"]],
   ["Semaine, mois et année", ["show_totals", "totals_open", "show_week", "tiles_horizontal"]],
-  ["Historique", ["show_chart", "chart_open", "days", "chart_split", "chart_totals"]],
+  ["Historique", ["show_chart", "chart_open", "days", "chart_split", "chart_totals", "temperature_entity"]],
   ["Puissance maximale et EcoWatt", ["show_power", "subscribed_power", "show_ecowatt", "ecowatt"]],
 ];
 const zlSchema = (grouped) => ZL_BLOCKS(grouped).map(([title, names, expanded]) => ({
@@ -2849,6 +2899,7 @@ const ZL_LABELS = {
   show_details: "Afficher le détail du jour (énergie et coût par index, abonnement, total)",
   show_scale: "Afficher l'échelle des graphiques (valeurs en kWh à gauche et lignes horizontales)",
   chart_split: "Tempo : découper chaque barre par index réel (bleu, blanc, rouge ; HC claire, HP foncée), la nuit appartenant au jour Tempo de la veille",
+  temperature_entity: "Température extérieure (facultatif) : courbe de la moyenne du jour sur l'historique, minimum et maximum au survol ; capteur avec statistiques (state_class: measurement)",
   chart_totals: "Afficher le total au-dessus des barres quand elles sont assez larges (7 jours sur un téléphone)",
   show_power_curve: "Ligne de la puissance (capteur de puissance apparente, SINSTS) par-dessus le graphique heure par heure, de 0 h à maintenant, avec un point qui bat en direct",
   show_hc_ratio: "Afficher la part des heures creuses du jour et du mois en haut de la carte (contrat HC/HP ou Tempo)",
