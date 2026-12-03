@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.14-beta.1";
+const CARD_VERSION = "0.1.14";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1879,6 +1879,7 @@ class ZlinkyCard extends LinkyLook {
     const dayAgo = now.getTime() - ZL.DAY;
     // Index qui tourne en ce moment : écart depuis la dernière heure enregistrée, sinon consommation de cette heure-là
     let active = null, activeRate = 0;
+    const nowParts = [];
     for (const part of s.parts) {
       let sum = 0, last = null;
       for (const row of ZL.clean(s.hourly[part.id], 1)) {
@@ -1891,12 +1892,14 @@ class ZlinkyCard extends LinkyLook {
       // écart depuis la dernière heure enregistrée : ignoré s'il est impossible (index mal lu en ce moment ou à cette heure-là)
       let delta = cur !== null && last && Number.isFinite(last.state) ? Math.max(0, cur - last.state) : 0;
       if (delta > ZL.MAX_KWH_H * 2) delta = 0;
-      if (delta && ZL.start(last).getTime() + 3600000 >= today.getTime()) sum += delta;
+      if (delta && ZL.start(last).getTime() + 3600000 >= today.getTime()) { sum += delta; nowParts.push({ part, delta }); }
       const rate = delta || (last && Number.isFinite(last.change) ? last.change : 0);
       if (rate > activeRate) { activeRate = rate; active = part; }
       if (sum > 0 || part.kind !== "base" || !s.parts.some((p) => p.color)) add(t, part, sum);
     }
     this._yesterdaySameTime = sameTime;
+    // heure en cours, pas encore enregistrée par Home Assistant : sa barre dans le graphique heure par heure
+    this._hourNow = nowParts;
     this._activePart = s.parts.length > 1 ? active : null;
     // Coûts enregistrés par Home Assistant (seulement si l'index n'a pas de prix à lui, voir _loadCosts)
     for (const [k, id] of Object.entries(s.costs?.ids || {})) {
@@ -2428,6 +2431,14 @@ class ZlinkyCard extends LinkyLook {
         if (!h) continue;
         h[part.kind] += row.change;
         if (part.color && row.change > h.top) { h.top = row.change; h.color = part.color; }
+      }
+    }
+    // heure en cours (aujourd'hui) : écart de chaque index depuis la dernière heure enregistrée, comme le total du jour
+    const hNow = day.today ? hours[Math.floor((Date.now() - start) / 3600000)] : null;
+    if (hNow) {
+      for (const { part, delta } of this._hourNow || []) {
+        hNow[part.kind] += delta;
+        if (part.color && delta > hNow.top) { hNow.top = delta; hNow.color = part.color; }
       }
     }
     // ligne de puissance sur la même échelle que les barres : 1 kVA tenu une heure ≈ 1 kWh,
