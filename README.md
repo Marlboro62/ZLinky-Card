@@ -128,6 +128,7 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `current_entity`, `voltage_entity` | Courant (IRMS1) et tension (URMS1) | — |
 | `max_power_entity` | Puissance maximale du jour (SMAXSN) | — |
 | `lqi_entity`, `show_lqi` | Qualité du lien Zigbee (linkquality, donnée de diagnostic : n'est plus choisie toute seule à l'ajout de la carte), et son interrupteur | —, `true` |
+| `three_phase`, `show_phases` | **Triphasé** : la puissance totale (SINSTS) plutôt que celle de la phase 1, et une valeur par phase pour la puissance, le courant, la tension et le pic du jour (« 1 · 2 · 3 »). Les phases 2 et 3 sont trouvées à côté des capteurs choisis (IRMS1 → IRMS2, IRMS3 ; ou `…_ph_b`, `…_ph_c`) ; `show_phases` cache la case « Puissance par phase » | `true`, `true` |
 | `show_subtitle`, `subtitle` | Sous-titre sous le titre, et son texte | `true`, « Compteur Linky » |
 | `show_status`, `live_minutes` | État « En direct · il y a … min » (ou « Sans nouvelles ») : à droite, ou dans le sous-titre avec Tempo ; délai en minutes | `true`, `10` |
 | `show_power_now`, `show_current`, `show_voltage`, `show_max_power`, `show_tariff`, `show_price`, `show_index_total`, `show_index_hc` | Un interrupteur par information de « Compteur » (`show_price` : prix du kWh en Base ou HC / HP ; en Tempo, ceux de la couleur en cours) | `true` |

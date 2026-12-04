@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.15";
+const CARD_VERSION = "0.1.16-beta.1";
 
 /* ---------------------------------------------------------------- données */
 
@@ -264,6 +264,34 @@ const withAliases = (config, hass) => {
   if ("price_prefix" in out && !states[`${out.price_prefix}blue_hc`]) {
     out.price_prefix = PRICE_PREFIXES.find((p) => states[`${p}blue_hc`]) || out.price_prefix;
   }
+  return out;
+};
+
+/** Compteur triphasé (Zigbee2MQTT : SINSTS1 à 3, IRMS1 à 3, URMS1 à 3, SMAXSN1 à 3 ; ZHA : …_ph_b, …_ph_c).
+ *  Les phases 2 et 3 sont trouvées à côté du capteur choisi : « …1 » devient « …2 » et « …3 », sinon « _ph_b »
+ *  et « _ph_c ». Si la puissance choisie est celle de la phase 1 (SINSTS1) et que le total (SINSTS) existe,
+ *  la carte prend le total. config._phases : les trois capteurs de chaque mesure, seulement en triphasé. */
+const zlPhases = (config, hass) => {
+  const states = hass?.states || {};
+  if (config.three_phase === false) return config;
+  const sib = (id, n) => {
+    if (!id) return "";
+    const a = /1$/.test(id) ? id.replace(/1$/, String(n)) : "";
+    const b = `${id}_ph_${"abc"[n - 1]}`;
+    return states[a] ? a : states[b] ? b : "";
+  };
+  const three = (id) => (id && states[id] && sib(id, 2) && sib(id, 3) ? [id, sib(id, 2), sib(id, 3)] : null);
+  const out = { ...config };
+  const phases = {};
+  phases.power = three(out.power_entity);
+  if (phases.power && /sinsts1$/i.test(out.power_entity)) {
+    const total = out.power_entity.replace(/1$/, "");
+    if (states[total]) out.power_entity = total;
+  }
+  phases.current = three(out.current_entity);
+  phases.voltage = three(out.voltage_entity);
+  phases.max = three(out.max_power_entity);
+  if (Object.values(phases).some(Boolean)) out._phases = phases;
   return out;
 };
 
@@ -1492,6 +1520,8 @@ const ZL_DEFAULTS = {
   show_index_total: true,
   show_index_hc: true,
   show_lqi: true,
+  three_phase: true,
+  show_phases: true,
   // une seule section « Compteur » (en direct + index), ou les deux sections séparées
   meter_grouped: true,
   meter_open: true,
@@ -1687,12 +1717,13 @@ class ZlinkyCard extends LinkyLook {
     // puissance apparente (ZHA apparent_power, Zigbee2MQTT SINSTS en mode standard, PAPP en mode historique)
     // et période en cours (LTARF en mode standard, PTEC en mode historique)
     const out = {
-      power_entity: find(/apparent_power|sinsts|papp|puissance_apparente/i),
+      // triphasé : le total (SINSTS) plutôt que la phase 1 (SINSTS1)
+      power_entity: find(/sinsts$|total_apparent_power/i) || find(/apparent_power|sinsts|papp|puissance_apparente/i),
       tariff_entity: "",
       // courant, tension, puissance maximale du jour (SMAXSN, pas celle de la veille SMAXSN-1)
       current_entity: find(/irms1?$|rms_current|_iinst$|courant/i),
       voltage_entity: find(/urms1?$|rms_voltage|tension/i),
-      max_power_entity: find(/smaxsn$|smaxn$|pmax$/i),
+      max_power_entity: find(/smaxsn$|smaxn$|pmax$/i) || find(/smaxsn_?1$/i),
       // puissance active moyenne sur 30 minutes (CCASN) et celle des 30 minutes précédentes (CCASN-1)
       ccasn_entity: find(/ccasn$/i),
       ccasn_prev_entity: find(/ccasn_?1$/i),
@@ -1799,7 +1830,7 @@ class ZlinkyCard extends LinkyLook {
 
   set hass(hass) {
     this._hass = hass;
-    if (this._baseConfig) this._config = withAliases(this._baseConfig, hass);
+    if (this._baseConfig) this._config = zlPhases(withAliases(this._baseConfig, hass), hass);
     this._pushLive();
     if (!this._loading && Date.now() - this._loadedAt > ZL_RELOAD) this._load();
     this._render(false);
@@ -1892,7 +1923,7 @@ class ZlinkyCard extends LinkyLook {
     const c = this._config;
     const ids = [...this._parts().map((p) => p.id), c.power_entity, c.tariff_entity, c.current_entity, c.voltage_entity,
       c.max_power_entity, c.lqi_entity, c.ccasn_entity, c.ccasn_prev_entity, c.message_entity, c.message2_entity,
-      c.tempo_today, c.tempo_tomorrow, c.ecowatt];
+      c.tempo_today, c.tempo_tomorrow, c.ecowatt, ...Object.values(c._phases || {}).flat().filter(Boolean)];
     ids.push(c.message_test ? "test" : "", this._msgClosed || "");
     const minute = c.show_status !== false ? Math.floor(Date.now() / 60000) : "";
     return `${minute}|${c.theme}|${this._hass?.themes?.darkMode}|${this._loadedAt}|` + ids.map((id) => this._state(id)?.last_updated || "-").join("|");
@@ -2585,10 +2616,21 @@ class ZlinkyCard extends LinkyLook {
       `<div class="zl-chip ${cls}"${title ? ` title="${esc(title)}"` : ""}><span>${esc(label)}</span><b>${value}</b></div>`;
     const live = [];
     const pw = this._state(c.power_entity);
-    if (pw && c.show_power_now !== false) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`));
-    if (c.show_current !== false && this._state(c.current_entity)) live.push(chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`));
-    if (c.show_voltage !== false && this._state(c.voltage_entity)) live.push(chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`));
-    if (c.show_max_power !== false && this._state(c.max_power_entity)) live.push(chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`));
+    // triphasé : une valeur par phase, « 1 · 2 · 3 » (la puissance totale reste dans sa case)
+    const ph = c._phases || {};
+    const three = (ids, u) => `${ids.map((id) => fmt(num(id), 0)).join(" · ")} ${esc(unit(ids[0], u))}`;
+    const tip = "Phases 1 · 2 · 3";
+    if (pw && c.show_power_now !== false) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`, "", ph.power ? "Puissance totale des trois phases" : ""));
+    if (ph.power && c.show_power_now !== false && c.show_phases !== false) live.push(chip("Puissance par phase", three(ph.power, "VA"), "", tip));
+    if (c.show_current !== false && this._state(c.current_entity)) {
+      live.push(ph.current ? chip("Courant par phase", three(ph.current, "A"), "", tip) : chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`));
+    }
+    if (c.show_voltage !== false && this._state(c.voltage_entity)) {
+      live.push(ph.voltage ? chip("Tension par phase", three(ph.voltage, "V"), "", tip) : chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`));
+    }
+    if (c.show_max_power !== false && this._state(c.max_power_entity)) {
+      live.push(ph.max ? chip("Pic du jour par phase", three(ph.max, "VA"), "", tip) : chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`));
+    }
     // puissance active moyenne de la demi-heure (CCASN) et de la précédente (CCASN-1), chacune avec son interrupteur
     if (c.show_ccasn !== false && this._state(c.ccasn_entity)) {
       live.push(chip("Puissance (30 min)", `${fmt(num(c.ccasn_entity), 0)} ${esc(unit(c.ccasn_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure en cours (CCASN)"));
@@ -2791,6 +2833,8 @@ const ZL_FIELDS = [
   { name: "show_index_total", selector: { boolean: {} } },
   { name: "show_index_hc", selector: { boolean: {} } },
   { name: "show_lqi", selector: { boolean: {} } },
+  { name: "three_phase", selector: { boolean: {} } },
+  { name: "show_phases", selector: { boolean: {} } },
   { name: "meter_grouped", selector: { boolean: {} } },
   { name: "meter_open", selector: { boolean: {} } },
   { name: "show_meter", selector: { boolean: {} } },
@@ -2841,7 +2885,7 @@ const ZL_BLOCKS = (grouped) => [
   ["Coûts et prix", ["show_cost", "energy_prices", "subscription_price", "hc_price", "hp_price", "base_price"]],
   ["Compteur", ["show_meter", "meter_grouped", ...(grouped ? ["meter_open", "show_live"] : ["show_live", "live_open"]),
     "show_power_now", "show_current", "show_voltage", "show_max_power", "show_ccasn", "show_ccasn_prev", "show_tariff", "show_price",
-    ...(grouped ? ["show_index"] : ["show_index", "index_open"]), "show_index_total", "show_index_hc", "show_lqi"]],
+    ...(grouped ? ["show_index"] : ["show_index", "index_open"]), "show_index_total", "show_index_hc", "show_lqi", "three_phase", "show_phases"]],
   ["Semaine, mois et année", ["show_totals", "totals_open", "show_week", "tiles_horizontal"]],
   ["Historique", ["show_chart", "chart_open", "days", "chart_split", "chart_totals", "temperature_entity"]],
   ["Puissance maximale et EcoWatt", ["show_power", "subscribed_power", "show_ecowatt", "ecowatt"]],
@@ -2861,8 +2905,8 @@ const ZL_LABELS = {
   base_entity: "Index Base du ZLinky (seulement sans heures creuses / pleines)",
   power_entity: "Puissance apparente du ZLinky (VA, facultatif : pic par jour et puissance actuelle)",
   tariff_entity: "Période tarifaire en cours du ZLinky (LTARF ou PTEC en Zigbee2MQTT, active_register_tier_delivered en ZHA ; facultatif)",
-  current_entity: "Courant du ZLinky (IRMS1, facultatif)",
-  voltage_entity: "Tension du ZLinky (URMS1, facultatif)",
+  current_entity: "Courant du ZLinky (IRMS1, facultatif ; en triphasé, IRMS2 et IRMS3 sont trouvés tout seuls)",
+  voltage_entity: "Tension du ZLinky (URMS1, facultatif ; en triphasé, URMS2 et URMS3 sont trouvés tout seuls)",
   max_power_entity: "Puissance maximale du jour (SMAXSN, facultatif)",
   lqi_entity: "Qualité du lien Zigbee (linkquality, facultatif : donnée de diagnostic)",
   show_subtitle: "Sous-titre sous le titre de la carte",
@@ -2878,6 +2922,8 @@ const ZL_LABELS = {
   show_index_total: "Total des index",
   show_index_hc: "Part des heures creuses (index)",
   show_lqi: "Qualité du lien Zigbee (LQI)",
+  three_phase: "Triphasé : une valeur par phase pour le courant, la tension et le pic, et la puissance totale (trouvés à côté des capteurs choisis)",
+  show_phases: "Triphasé : case « Puissance par phase »",
   meter_grouped: "Une seule section « Compteur » (en direct et index) ; coupé : deux sections séparées",
   meter_open: "Section « Compteur » ouverte au départ (rabattable d'un clic sur la carte)",
   ccasn_entity: "Puissance active moyenne sur 30 minutes (CCASN, facultatif)",
