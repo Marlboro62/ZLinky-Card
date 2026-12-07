@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.16";
+const CARD_VERSION = "0.1.17";
 
 /* ---------------------------------------------------------------- données */
 
@@ -1636,6 +1636,9 @@ ha-card.light .zl-ratio b { color: var(--med-hc-text, #2f5fb8); }
 .zl-fold-c { display: inline-block; transition: transform .15s; font-size: 1.1em; line-height: 1; }
 .zl-fold.open .zl-fold-c { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .zl-fold-c { transition: none; } }
+.zl-chip.zl-more { cursor: pointer; }
+.zl-chip.zl-more:hover { border-color: var(--med-blue); }
+.zl-chip.zl-more:focus-visible { outline: 2px solid var(--med-blue); outline-offset: 1px; }
 .zl-chip { flex: 1 1 auto; min-width: 92px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--med-line);
   background: var(--med-surface); display: flex; flex-direction: column; gap: 1px; }
 .zl-chip span { font-size: calc(.7rem * var(--fs, 1)); color: var(--med-muted); white-space: nowrap; }
@@ -1790,7 +1793,15 @@ class ZlinkyCard extends LinkyLook {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
       this._bindTips();
+      // case de « Compteur » : fiche du capteur (historique), au clic ou avec Entrée / Espace
+      const moreInfo = (el) => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.entity }, bubbles: true, composed: true }));
+      this.shadowRoot.addEventListener("keydown", (ev) => {
+        const more = ev.target.closest?.(".zl-more");
+        if (more && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); moreInfo(more); }
+      });
       this.shadowRoot.addEventListener("click", (ev) => {
+        const more = ev.target.closest(".zl-more");
+        if (more) { moreInfo(more); return; }
         // sections rabattables (« En direct », « Index du compteur ») : état retenu par le navigateur
         const fold = ev.target.closest("[data-fold]");
         if (fold) {
@@ -2101,11 +2112,17 @@ class ZlinkyCard extends LinkyLook {
 
   /** Prix Tempo propre à un index : capteurs price_prefix, sinon ceux d'EDF ou de MyElectricalData s'ils existent. */
   _tempoPrice(part) {
+    const id = this._tempoPriceEntity(part);
+    return id ? positivePrice(this._state(id)?.state) : null;
+  }
+
+  /** Capteur de prix Tempo de l'index (le premier qui donne un prix), ou "" s'il n'y en a pas. */
+  _tempoPriceEntity(part) {
     for (const pre of new Set([this._config.price_prefix, "sensor.edf_tempo_price_", "sensor.myelectricaldata_tempo_price_"])) {
-      const v = pre ? positivePrice(this._state(`${pre}${part.color}_${part.kind}`)?.state) : null;
-      if (v !== null) return v;
+      const id = pre ? `${pre}${part.color}_${part.kind}` : "";
+      if (id && positivePrice(this._state(id)?.state) !== null) return id;
     }
-    return null;
+    return "";
   }
 
   /** Coûts enregistrés par Home Assistant (au prix de chaque instant), pour les seuls index sans prix utilisable :
@@ -2147,6 +2164,7 @@ class ZlinkyCard extends LinkyLook {
     const out = {};
     const used = new Set();
     this._livePrice = null;
+    this._priceEntity = {};
     for (const part of this._stats.parts) {
       let price = null, from = null;
       if (manual && !part.color) {
@@ -2157,9 +2175,12 @@ class ZlinkyCard extends LinkyLook {
       if (price === null && src) {
         const now = src.entity ? positivePrice(this._state(src.entity)?.state) : null;
         if (shared.has(part.key)) this._livePrice = now;
-        else { price = now ?? src.number; from = "energy"; }
+        else { price = now ?? src.number; from = "energy"; if (now !== null) this._priceEntity[part.key] = src.entity; }
       }
-      if (price === null && part.color) { price = this._tempoPrice(part); from = "tempo"; }
+      if (price === null && part.color) {
+        price = this._tempoPrice(part); from = "tempo";
+        if (price !== null) this._priceEntity[part.key] = this._tempoPriceEntity(part);
+      }
       out[part.key] = price;
       if (price !== null) used.add(from);
       else if (this._stats.costs?.ids[part.key]) used.add("cost");
@@ -2612,31 +2633,34 @@ class ZlinkyCard extends LinkyLook {
     const c = this._config;
     const num = (id) => { const v = Number(this._state(id)?.state); return Number.isFinite(v) ? v : null; };
     const unit = (id, d) => this._state(id)?.attributes?.unit_of_measurement || d;
-    const chip = (label, value, cls = "", title = "") =>
-      `<div class="zl-chip ${cls}"${title ? ` title="${esc(title)}"` : ""}><span>${esc(label)}</span><b>${value}</b></div>`;
+    // entity : capteur dont un clic ouvre la fiche (historique) ; aucune pour les valeurs calculées par la carte
+    const chip = (label, value, cls = "", title = "", entity = "") => {
+      const more = entity && this._state(entity) ? ` data-entity="${esc(entity)}" role="button" tabindex="0"` : "";
+      return `<div class="zl-chip ${cls}${more ? " zl-more" : ""}"${title ? ` title="${esc(title)}"` : ""}${more}><span>${esc(label)}</span><b>${value}</b></div>`;
+    };
     const live = [];
     const pw = this._state(c.power_entity);
     // triphasé : une valeur par phase, « 1 · 2 · 3 » (la puissance totale reste dans sa case)
     const ph = c._phases || {};
     const three = (ids, u) => `${ids.map((id) => fmt(num(id), 0)).join(" · ")} ${esc(unit(ids[0], u))}`;
     const tip = "Phases 1 · 2 · 3";
-    if (pw && c.show_power_now !== false) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`, "", ph.power ? "Puissance totale des trois phases" : ""));
-    if (ph.power && c.show_power_now !== false && c.show_phases !== false) live.push(chip("Puissance par phase", three(ph.power, "VA"), "", tip));
+    if (pw && c.show_power_now !== false) live.push(chip("Puissance", `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}`, "", ph.power ? "Puissance totale des trois phases" : "", c.power_entity));
+    if (ph.power && c.show_power_now !== false && c.show_phases !== false) live.push(chip("Puissance par phase", three(ph.power, "VA"), "", tip, ph.power[0]));
     if (c.show_current !== false && this._state(c.current_entity)) {
-      live.push(ph.current ? chip("Courant par phase", three(ph.current, "A"), "", tip) : chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`));
+      live.push(ph.current ? chip("Courant par phase", three(ph.current, "A"), "", tip, ph.current[0]) : chip("Courant", `${fmt(num(c.current_entity), 0)} ${esc(unit(c.current_entity, "A"))}`, "", "", c.current_entity));
     }
     if (c.show_voltage !== false && this._state(c.voltage_entity)) {
-      live.push(ph.voltage ? chip("Tension par phase", three(ph.voltage, "V"), "", tip) : chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`));
+      live.push(ph.voltage ? chip("Tension par phase", three(ph.voltage, "V"), "", tip, ph.voltage[0]) : chip("Tension", `${fmt(num(c.voltage_entity), 0)} ${esc(unit(c.voltage_entity, "V"))}`, "", "", c.voltage_entity));
     }
     if (c.show_max_power !== false && this._state(c.max_power_entity)) {
-      live.push(ph.max ? chip("Pic du jour par phase", three(ph.max, "VA"), "", tip) : chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`));
+      live.push(ph.max ? chip("Pic du jour par phase", three(ph.max, "VA"), "", tip, ph.max[0]) : chip("Pic du jour", `${fmt(num(c.max_power_entity), 0)} ${esc(unit(c.max_power_entity, "VA"))}`, "", "", c.max_power_entity));
     }
     // puissance active moyenne de la demi-heure (CCASN) et de la précédente (CCASN-1), chacune avec son interrupteur
     if (c.show_ccasn !== false && this._state(c.ccasn_entity)) {
-      live.push(chip("Puissance (30 min)", `${fmt(num(c.ccasn_entity), 0)} ${esc(unit(c.ccasn_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure en cours (CCASN)"));
+      live.push(chip("Puissance (30 min)", `${fmt(num(c.ccasn_entity), 0)} ${esc(unit(c.ccasn_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure en cours (CCASN)", c.ccasn_entity));
     }
     if (c.show_ccasn_prev !== false && this._state(c.ccasn_prev_entity)) {
-      live.push(chip("30 min précédentes", `${fmt(num(c.ccasn_prev_entity), 0)} ${esc(unit(c.ccasn_prev_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure précédente (CCASN-1)"));
+      live.push(chip("30 min précédentes", `${fmt(num(c.ccasn_prev_entity), 0)} ${esc(unit(c.ccasn_prev_entity, "W"))}`, "", "Puissance active moyenne de la demi-heure précédente (CCASN-1)", c.ccasn_prev_entity));
     }
     // tarif en cours et son prix (index de la période en cours)
     const period = this._period();
@@ -2647,21 +2671,21 @@ class ZlinkyCard extends LinkyLook {
     const cost = (c.show_price !== false && prices ? this._stats.parts : [])
       .filter((p) => (!p.color || p.color === color) && prices[p.key] !== null && prices[p.key] !== undefined)
       .map((p) => ({ p, html: chip(p.kind === "base" ? "Prix" : `Prix ${p.kind.toUpperCase()}${p.color ? ` ${TEMPO[p.color].label.toLowerCase()}` : ""}`,
-        `${fmt(prices[p.key], 4)} €/kWh`, p.kind === "base" ? "" : `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`) }));
+        `${fmt(prices[p.key], 4)} €/kWh`, p.kind === "base" ? "" : `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`, "", this._priceEntity?.[p.key]) }));
     // le prix de la période n'est pas répété dans la case « Tarif » quand sa propre case est affichée
     const tariffChip = period && cost.some((x) => x.p.key === period.part?.key) ? esc(period.label) : tariffTxt;
-    if (period && c.show_tariff !== false) live.push(chip("Tarif", tariffChip, period.kind ? `k-${period.kind}` : "", period.note));
+    if (period && c.show_tariff !== false) live.push(chip("Tarif", tariffChip, period.kind ? `k-${period.kind}` : "", period.note, c.tariff_entity));
     live.push(...cost.map((x) => x.html));
     // index en kWh
     const idx = this._stats.parts.map((p) => ({ p, v: ZL.kwh(this._state(p.id)) })).filter((x) => x.v !== null);
     const name = (p) => (p.kind === "base" ? "Index" : `Index ${p.kind.toUpperCase()}${p.color ? ` ${TEMPO[p.color].label.toLowerCase()}` : ""}`);
-    const index = idx.map(({ p, v }) => chip(name(p), `${fmt(v, 0)} kWh`, `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`, p.id));
+    const index = idx.map(({ p, v }) => chip(name(p), `${fmt(v, 0)} kWh`, `k-${p.kind}${p.color ? ` tb-${p.color}` : ""}`, "", p.id));
     const total = idx.reduce((t, x) => t + x.v, 0);
     const hc = idx.filter((x) => x.p.kind === "hc").reduce((t, x) => t + x.v, 0);
     if (idx.length > 1 && c.show_index_total !== false) index.push(chip("Total", `${fmt(total, 0)} kWh`));
     if (c.show_index_hc !== false && idx.some((x) => x.p.kind === "hc") && total > 0) index.push(chip("Part HC (index)", `${fmt((hc / total) * 100, 1)} %`, "k-hc"));
     const lqi = [];
-    if (c.show_lqi !== false && this._state(c.lqi_entity)) lqi.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`));
+    if (c.show_lqi !== false && this._state(c.lqi_entity)) lqi.push(chip("Zigbee", `${fmt(num(c.lqi_entity), 0)} LQI`, "", "", c.lqi_entity));
     if (!live.length && !index.length && !lqi.length) return "";
     const section = (key, title, chips, summary) => {
       if (!chips.length || c[`show_${key}`] === false) return "";
