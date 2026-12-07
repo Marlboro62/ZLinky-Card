@@ -161,6 +161,8 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `theme` | `v2` (bleu nuit), `auto` (clair si Home Assistant est en clair), `ha` (thème de Home Assistant) | `v2` |
 | `font_size` | Taille du texte en % | 100 |
 
+La durée de l'historique se choisit aussi **sur la carte**, avec les boutons « 7 j · 14 j · 31 j » de la section « Historique » : le choix est retenu par le navigateur, et changer `days` dans l'éditeur reprend la main.
+
 Dans « Compteur », un clic sur une case (puissance, courant, tension, tarif, prix, index…) ouvre la fiche de son capteur dans Home Assistant, avec son historique ; les valeurs calculées par la carte (total, part HC) ne sont pas cliquables.
 
 Les couleurs des heures creuses et pleines se règlent avec les roues de couleur de l'éditeur. Deux roues sont réservées à la barre HC / HP du jour, en haut de la carte (`bar_hc_color`, `bar_hp_color`) : elles passent avant les couleurs Tempo.
