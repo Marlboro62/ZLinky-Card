@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.17";
+const CARD_VERSION = "0.1.18";
 
 /* ---------------------------------------------------------------- données */
 
@@ -2384,7 +2384,7 @@ class ZlinkyCard extends LinkyLook {
       rows.push(`<tr><td><i class="zl-sw k-${part.kind}${part.color ? ` tb-${part.color}` : ""}"></i>${esc(name)}</td>
         <td>${fmt(v, 2)} kWh</td><td>${cost !== null ? euro(cost) : "—"}</td></tr>`);
     }
-    if (day.sub) rows.push(`<tr><td><i class="zl-sw zl-sub"></i>Abonnement${day.today ? " (au prorata de l'heure)" : ""}</td><td>0 kWh</td><td>${euro(day.sub)}</td></tr>`);
+    if (day.sub) rows.push(`<tr><td><i class="zl-sw zl-sub"></i>Abonnement${day.today ? " (au prorata de l'heure)" : ""}</td><td>—</td><td>${euro(day.sub)}</td></tr>`);
     if (!rows.length) return "";
     return `<section class="zl-det">
       <table>
