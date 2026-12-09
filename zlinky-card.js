@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.19";
+const CARD_VERSION = "0.1.20";
 
 /* ---------------------------------------------------------------- données */
 
@@ -609,8 +609,11 @@ class LinkyLook extends HTMLElement {
 
   /* ---------------------------------------------------------- graphique */
 
-  _chart(days) {
-    const chrono = days.map((d, i) => ({ ...d, i })).reverse();
+  /** Barres par jour. opts (graphique de la période choisie) : key (nom du graphique et de ses bulles), head (titre),
+   *  index (rang du jour dans l'historique complet), months (une barre par mois, clic = ce mois). */
+  _chart(days, opts = {}) {
+    const key = opts.key || "d", months = !!opts.months;
+    const chrono = days.map((d, i) => ({ ...d, i: months ? -1 : opts.index ? opts.index(d, i) : i })).reverse();
     const n = chrono.length;
     const scale = chartScale(Math.max(0, ...chrono.map((d) => d.total || 0)), this._config.show_scale !== false);
     const max = scale.top;
@@ -626,9 +629,11 @@ class LinkyLook extends HTMLElement {
       .map((d, k) => {
         const x = k * slot + (slot - w) / 2;
         const tb = TEMPO[d.tempo] ? ` tb-${d.tempo}` : "";
-        const sel = d.i === this._selected ? `<rect class="sel" x="${k * slot}" y="0" width="${slot}" height="${H}"/>` : "";
+        const sel = !opts.key && d.i === this._selected ? `<rect class="sel" x="${k * slot}" y="0" width="${slot}" height="${H}"/>` : "";
         const segs = split ? segsOf(d) : null;
-        tips.push(this._dayTip(d, segs, showTempo, d.total !== null ? 100 - (d.total / max) * 100 : 100));
+        const tip = this._dayTip(d, segs, showTempo, d.total !== null ? 100 - (d.total / max) * 100 : 100);
+        if (months) tip.title = cap(d.date.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }));
+        tips.push(tip);
         let body = "";
         if (segs) {
           let y = H;
@@ -652,12 +657,13 @@ class LinkyLook extends HTMLElement {
           const h = (d.total / max) * H;
           body = `<rect class="${this._base ? "base" : "partial"}" x="${x}" y="${H - h}" width="${w}" height="${h}"/>`;
         }
-        return `${sel}${body}<rect class="hit" data-i="${d.i}" data-tip="d:${k}" x="${k * slot}" y="0" width="${slot}" height="${H}"/>`;
+        const go = months ? `data-mo="${ZL.key(d.date)}"` : `data-i="${d.i}"`;
+        return `${sel}${body}<rect class="hit" ${go} data-tip="${key}:${k}" x="${k * slot}" y="0" width="${slot}" height="${H}"/>`;
       })
       .join("");
-    const tc = this._config.temperature_entity && this._stats?.temps ? tempCurve(this._stats.temps, chrono, slot, H) : null;
+    const tc = !months && this._config.temperature_entity && this._stats?.temps ? tempCurve(this._stats.temps, chrono, slot, H) : null;
     if (tc) tips.forEach((t, k) => { if (tc.at[k]) t.temp = tempText(tc.at[k]); });
-    this._tips = { ...(this._tips || {}), d: tips };
+    this._tips = { ...(this._tips || {}), [key]: tips };
     // total au-dessus de chaque barre : affiché seulement si les barres sont assez larges (mesuré après l'affichage)
     const totals = this._config.chart_totals !== false
       ? chrono.map((d, k) => (d.total !== null && d.total > 0
@@ -666,9 +672,13 @@ class LinkyLook extends HTMLElement {
     const labels = chrono
       .map((d) => {
         const t = showTempo ? TEMPO[d.tempo] : null;
+        if (months) {
+          return `<button class="day" data-mo="${ZL.key(d.date)}" title="${esc(cap(d.date.toLocaleDateString("fr-FR", { month: "long", year: "numeric" })))}">
+          <span>${d.date.toLocaleDateString("fr-FR", { month: n > 6 ? "narrow" : "short" }).replace(".", "")}</span><b>${String(d.date.getFullYear()).slice(2)}</b></button>`;
+        }
         const name = d.date ? d.date.toLocaleDateString("fr-FR", { weekday: n > 14 ? "narrow" : "short" }).replace(".", "") : "";
         const num = d.date ? d.date.getDate() : "";
-        return `<button class="day ${t ? t.cls : ""} ${d.i === this._selected ? "on" : ""}" data-i="${d.i}" title="${t ? `Jour ${t.label.toLowerCase()}` : ""}">
+        return `<button class="day ${t ? t.cls : ""} ${!opts.key && d.i === this._selected ? "on" : ""}" data-i="${d.i}" title="${t ? `Jour ${t.label.toLowerCase()}` : ""}">
           <span>${name}</span><b>${num}</b>${showTempo ? '<i class="dot"></i>' : ""}</button>`;
       })
       .join("");
@@ -684,9 +694,9 @@ class LinkyLook extends HTMLElement {
         others ? '<i class="k-hc"></i><i class="k-hp pair"></i>Autres' : ""}`;
     }
     return `<section class="chart${scale.gutter ? " scaled" : ""}${split ? " by-index" : ""}">
-      <div class="chart-h"><span class="zl-range-w">${this._rangePicker(n)}${scale.gutter ? " · kWh" : ""}</span>
+      <div class="chart-h"><span class="zl-range-w">${opts.head ?? this._rangePicker(n)}${scale.gutter ? " · kWh" : ""}</span>
         <span class="legend">${legend}${tc ? tc.legend : ""}</span></div>
-      <div class="plot" data-chart="d" data-n="${n}">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Consommation des ${n} derniers jours">${scale.grid}${bars}${tc ? tc.path : ""}</svg>${totals}<div class="tip" hidden></div></div>
+      <div class="plot" data-chart="${key}" data-n="${n}">${scale.gutter}<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="${opts.head ? `Consommation, ${months ? "mois" : "jour"} par ${months ? "mois" : "jour"}` : `Consommation des ${n} derniers jours`}">${scale.grid}${bars}${tc ? tc.path : ""}</svg>${totals}<div class="tip" hidden></div></div>
       <div class="days" style="grid-template-columns:repeat(${n},1fr)">${labels}</div>
     </section>`;
   }
@@ -769,7 +779,7 @@ class LinkyLook extends HTMLElement {
   /** Après chaque affichage : la bulle ouverte reste ouverte, totaux selon la largeur des barres. */
   _afterRender() {
     // état connu remis sans rien mesurer : la hauteur de la carte ne varie pas d'un affichage à l'autre
-    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"]').forEach((plot) => plot.classList.toggle("tot-on", !!this._totOn));
+    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"], .plot[data-chart="p"]').forEach((plot) => plot.classList.toggle("tot-on", !!this._totOn?.[plot.dataset.chart]));
     // mesures juste avant l'image suivante : faites tout de suite, elles calculeraient la page pendant que les éléments
     // de Home Assistant sont encore vides, et le navigateur remonterait le défilement
     cancelAnimationFrame(this._measure);
@@ -785,12 +795,12 @@ class LinkyLook extends HTMLElement {
 
   /** Totaux au-dessus des barres : seulement si une barre fait au moins 26 px de large (7 jours sur un téléphone). */
   _fitTotals() {
-    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"]').forEach((plot) => {
+    this.shadowRoot?.querySelectorAll('.plot[data-chart="d"], .plot[data-chart="p"]').forEach((plot) => {
       const svg = plot.querySelector("svg");
       const slot = svg ? svg.clientWidth / (Number(plot.dataset.n) || 1) : 0;
       if (!slot) return; // carte masquée : on garde le dernier état mesuré
-      this._totOn = slot >= 26;
-      plot.classList.toggle("tot-on", this._totOn);
+      this._totOn = { ...this._totOn, [plot.dataset.chart]: slot >= 26 };
+      plot.classList.toggle("tot-on", slot >= 26);
     });
   }
 
@@ -1543,6 +1553,8 @@ const ZL_DEFAULTS = {
   show_messages: true,
   show_details: true,
   show_hc_ratio: true,
+  show_period_picker: true,
+  meter_summary_color: true,
   show_scale: true,
   chart_split: true,
   chart_totals: true,
@@ -1625,6 +1637,31 @@ ha-card { position: relative; display: block; }
 .zl-btn[disabled] { opacity: .35; cursor: default; }
 .zl-btn.zl-today { font-size: calc(.72rem * var(--fs, 1)); color: var(--med-blue); padding: 0 8px; flex: none; }
 .zl-btn { flex: none; }
+.zl-btn.zl-cal { display: inline-flex; align-items: center; justify-content: center; padding: 0 7px; color: var(--med-blue); }
+.zl-btn.zl-cal svg { width: 16px; height: 16px; fill: currentColor; }
+.zl-btn.zl-cal.on { border-color: var(--med-blue); background: color-mix(in srgb, var(--med-blue) 16%, var(--med-surface)); }
+/* sélecteur de période : par-dessus le haut de la carte, sur toute sa largeur */
+.hero { position: relative; }
+.zl-pick { position: absolute; z-index: 4; left: 8px; right: 8px; top: 52px; padding: 12px; border: 1px solid var(--med-line); border-radius: 12px;
+  background: var(--med-bg); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); display: flex; flex-direction: column; gap: 10px; }
+.zl-pick-p { display: flex; flex-wrap: wrap; gap: 6px; }
+.zl-pick-p button { border: 1px solid var(--med-line); background: var(--med-surface); color: var(--med-text); border-radius: 999px;
+  padding: 4px 10px; font: inherit; font-size: calc(.76rem * var(--fs, 1)); cursor: pointer; }
+.zl-pick-p button:hover, .zl-pick-p button:focus-visible { border-color: var(--med-blue); outline: none; }
+.zl-pick-p button.on { border-color: var(--med-blue); color: var(--med-blue); font-weight: 700; }
+.zl-pick-c { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: calc(.78rem * var(--fs, 1)); color: var(--med-muted); }
+.zl-pick-c label { display: inline-flex; align-items: center; gap: 6px; }
+.zl-pick-c input { font: inherit; color: var(--med-text); background: var(--med-surface); border: 1px solid var(--med-line);
+  border-radius: 8px; padding: 3px 6px; color-scheme: light dark; }
+.zl-pick-c .zl-btn { font-size: calc(.76rem * var(--fs, 1)); }
+.zl-pick-c .zl-ok { color: var(--med-blue); }
+.zl-pick-n { font-size: calc(.7rem * var(--fs, 1)); color: var(--med-muted); }
+/* ligne « Compteur » rabattue : période en cours et son prix aux couleurs de la carte */
+.zl-sum { --c: var(--med-hc); display: inline-block; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+  background: color-mix(in srgb, var(--c) 20%, transparent); border: 1px solid color-mix(in srgb, var(--c) 60%, transparent);
+  color: color-mix(in srgb, var(--c) 70%, var(--med-text)); }
+.zl-sum.k-hp { --c: var(--med-hp); }
+${["blue", "white", "red"].flatMap((t) => ["hc", "hp"].map((k) => `.zl-sum.k-${k}.tb-${t} { --c: var(--med-${k}-${t}, var(--med-${k})); }`)).join("\n")}
 .zl-hours svg { height: 90px; }
 .zl-hl { display: flex; justify-content: space-between; font-size: calc(.68rem * var(--fs, 1)); color: var(--med-muted); padding: 2px 2px 0; }
 .zl-wait { font-size: calc(.78rem * var(--fs, 1)); color: var(--med-muted); padding: 10px 2px; }
@@ -1805,6 +1842,8 @@ class ZlinkyCard extends LinkyLook {
       // case de « Compteur » : fiche du capteur (historique), au clic ou avec Entrée / Espace
       const moreInfo = (el) => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.entity }, bubbles: true, composed: true }));
       this.shadowRoot.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && this._pickOpen) { this._pickOpen = false; this._render(true); this.shadowRoot.querySelector("[data-pick]")?.focus(); return; }
+        if (ev.key === "Enter" && ev.target.closest?.(".zl-pick input")) { ev.preventDefault(); this._setSpan("custom"); return; }
         const more = ev.target.closest?.(".zl-more");
         if (more && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); moreInfo(more); }
       });
@@ -1837,8 +1876,33 @@ class ZlinkyCard extends LinkyLook {
           return;
         }
         // ‹ › : jour précédent / suivant ; « Aujourd'hui » : retour au jour en cours
+        // sélecteur de période : ouverture, raccourcis, dates « du … au … »
+        if (ev.target.closest("[data-pick]")) {
+          this._pickOpen = !this._pickOpen;
+          this._render(true);
+          if (this._pickOpen) this.shadowRoot.querySelector(".zl-pick button.on, .zl-pick button")?.focus();
+          return;
+        }
+        const sp = ev.target.closest("[data-span]");
+        if (sp) { this._setSpan(sp.dataset.span); return; }
+        if (ev.target.closest(".zl-pick")) return;
+        // graphique de la période sur plus de 62 jours : clic sur un mois = ce mois
+        const mo = ev.target.closest("[data-mo]");
+        if (mo) {
+          const [y, m] = mo.dataset.mo.split("-").map(Number);
+          this._span = { k: null, from: new Date(y, m - 1, 1), to: new Date(y, m, 0), unit: "month" };
+          this._render(true);
+          return;
+        }
         const nav = ev.target.closest("[data-nav]");
+        if (nav && this._span && nav.dataset.nav !== "today") {
+          this._span = this._spanShift(this._span, nav.dataset.nav === "prev" ? -1 : 1);
+          this._render(true);
+          return;
+        }
         if (nav) {
+          this._span = null;
+          this._pickOpen = false;
           const max = Math.max(0, (this._all?.length || 1) - 1);
           const n = nav.dataset.nav;
           this._selected = n === "today" ? 0 : n === "prev" ? Math.min(max, this._selected + 1) : Math.max(0, this._selected - 1);
@@ -1848,7 +1912,9 @@ class ZlinkyCard extends LinkyLook {
         }
         const t = ev.target.closest("[data-i]");
         if (!t) return;
+        if (Number(t.dataset.i) < 0) return;
         this._selected = Number(t.dataset.i);
+        this._span = null;
         this._render(true);
         this._loadHours();
       });
@@ -2222,6 +2288,7 @@ class ZlinkyCard extends LinkyLook {
 
   _render(force) {
     if (!this._config || !this._hass || !this.shadowRoot) return;
+    if (!force && this._pickOpen) return;
     const sig = this._signature();
     if (!force && sig === this._sig) return;
     this._sig = sig;
@@ -2264,12 +2331,14 @@ class ZlinkyCard extends LinkyLook {
     const shown = all.slice(0, Math.max(1, Math.min(this._viewDays(), all.length)));
     this._all = all;
     if (this._selected >= all.length) this._selected = 0;
+    if (c.show_period_picker === false) this._span = null;
+    const span = this._span ? this._spanSum(this._span.from, this._span.to) : null;
     this._paint(`${STYLE}${ZL_STYLE}<ha-card class="${mode}"${hcHpStyle(c)}>
       ${this._message()}
       ${this._header(null)}
-      ${this._zlHero(all[this._selected], all[this._selected + 1])}
-      ${this._hoursChart(all[this._selected])}
-      ${c.show_details !== false ? this._details(all[this._selected], prices) : ""}
+      ${span ? this._spanHero(span) : this._zlHero(all[this._selected], all[this._selected + 1])}
+      ${span ? this._spanChart(span) : this._hoursChart(all[this._selected])}
+      ${c.show_details !== false ? this._details(span || all[this._selected], prices) : ""}
       ${c.show_meter !== false ? this._meter(prices) : ""}
       ${c.show_totals === false ? "" : this._fold("totals", "Semaine, mois et année",
         [a.current_month !== null ? `${cap(new Date().toLocaleDateString("fr-FR", { month: "long" }))} ${fmt(a.current_month, 0)} kWh` : "",
@@ -2295,27 +2364,41 @@ class ZlinkyCard extends LinkyLook {
   }
 
   /** Aujourd'hui, en direct, comparé à hier à la même heure. */
+  /** Barre du haut : ‹ jour ou période › , calendrier (sélecteur de période) et retour à aujourd'hui. */
+  _navBar({ label, title, live, unit, noPrev, noNext, today }) {
+    const pick = this._config.show_period_picker !== false;
+    return `<div class="zl-nav">
+          <button class="zl-btn" data-nav="prev" title="${unit} précédent${unit === "Période" || unit === "Semaine" ? "e" : ""}" aria-label="${unit} précédent${unit === "Période" || unit === "Semaine" ? "e" : ""}"${noPrev ? " disabled" : ""}>‹</button>
+          <span class="hero-l" title="${esc(title)}">${esc(label)}${live ? " <em>· en cours</em>" : ""}</span>
+          <button class="zl-btn" data-nav="next" title="${unit} suivant${unit === "Période" || unit === "Semaine" ? "e" : ""}" aria-label="${unit} suivant${unit === "Période" || unit === "Semaine" ? "e" : ""}"${noNext ? " disabled" : ""}>›</button>
+          ${pick ? `<button class="zl-btn zl-cal${this._pickOpen ? " on" : ""}" data-pick title="Choisir un jour ou une période" aria-label="Choisir un jour ou une période" aria-expanded="${!!this._pickOpen}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V10h14v10zM5 8V6h14v2H5zm2 4h5v5H7v-5z"/></svg></button>` : ""}
+          ${today ? `<button class="zl-btn zl-today" data-nav="today">Aujourd'hui</button>` : ""}
+        </div>${pick && this._pickOpen ? this._picker() : ""}`;
+  }
+
+  /** Barre HC / HP du jour ou de la période, avec ses deux couleurs (bar_hc_color, bar_hp_color, sinon celles de la carte). */
+  _splitBar(day) {
+    const split = day.hc !== null && day.hp !== null && day.hc + day.hp > 0;
+    if (!split) return "";
+    const barHc = cssColor(this._config.bar_hc_color), barHp = cssColor(this._config.bar_hp_color);
+    const bg = (col) => (col ? `;background:${col}` : "");
+    const fg = (col) => (col ? ` style="color:color-mix(in srgb, ${col} 65%, var(--med-text))"` : "");
+    const hcPct = (day.hc / (day.hc + day.hp)) * 100;
+    return `<div class="split${TEMPO[day.tempo] ? ` tb-${day.tempo}` : ""}"><div class="bar"><i class="hc" style="width:${hcPct}%${bg(barHc)}"></i><i class="hp" style="width:${100 - hcPct}%${bg(barHp)}"></i></div>
+           <div class="split-l"><span class="k-hc"${fg(barHc)}>Heures creuses ${fmt(day.hc, 2)} kWh</span><span class="k-hp"${fg(barHp)}>Heures pleines ${fmt(day.hp, 2)} kWh</span></div></div>`;
+  }
+
   _zlHero(day, prev) {
     if (!day) return "";
     const live = !!day.today;
     // aujourd'hui : écart avec hier à la même heure ; jour passé : écart avec la veille
     const ref = live ? this._yesterdaySameTime : prev?.total;
     const evo = day.total !== null && ref > 0 ? ((day.total - ref) / ref) * 100 : null;
-    const split = day.hc !== null && day.hp !== null && day.hc + day.hp > 0;
-    // deux couleurs choisies pour cette barre (bar_hc_color, bar_hp_color), sinon celles de la carte
-    const barHc = cssColor(this._config.bar_hc_color), barHp = cssColor(this._config.bar_hp_color);
-    const bg = (col) => (col ? `;background:${col}` : "");
-    const fg = (col) => (col ? ` style="color:color-mix(in srgb, ${col} 65%, var(--med-text))"` : "");
-    const hcPct = split ? (day.hc / (day.hc + day.hp)) * 100 : 0;
     const when = day.date.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     return `<section class="hero">
       <div>
-        <div class="zl-nav">
-          <button class="zl-btn" data-nav="prev" title="Jour précédent" aria-label="Jour précédent"${this._selected >= (this._all?.length || 1) - 1 ? " disabled" : ""}>‹</button>
-          <span class="hero-l" title="${esc(cap(when))}">${esc(cap(day.date.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })))}${live ? " <em>· en cours</em>" : ""}</span>
-          <button class="zl-btn" data-nav="next" title="Jour suivant" aria-label="Jour suivant"${live ? " disabled" : ""}>›</button>
-          ${live ? "" : `<button class="zl-btn zl-today" data-nav="today">Aujourd'hui</button>`}
-        </div>
+        ${this._navBar({ label: cap(day.date.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })), title: cap(when),
+          live, unit: "Jour", noPrev: this._selected >= (this._all?.length || 1) - 1, noNext: live, today: !live })}
         <div class="hero-v">${fmt(day.total, 2)}<span>kWh</span></div>
         ${evo !== null ? `<div class="evo ${evo > 0 ? "up" : "down"}">${evo > 0 ? "+" : ""}${fmt(evo, 1)} % ${live ? "par rapport à hier à la même heure" : "par rapport à la veille"}</div>` : ""}
         ${prev && prev.total !== null ? `<div class="hero-p">${live ? "Hier" : "Veille"} : ${fmt(prev.total, 2)} kWh${prev.cost !== null && prev.cost !== undefined ? ` · ${euro(prev.cost)}` : ""}</div>` : ""}
@@ -2326,12 +2409,178 @@ class ZlinkyCard extends LinkyLook {
           : `<div class="cost none">—</div><div class="cost-l">prix introuvables (tableau Énergie ou carte)</div>`}
         ${live ? this._livePower() + this._tariff() : day.mp !== null ? `<div class="hero-p">Pic ${fmt(day.mp, 2)} kVA${day.mpOver ? " · dépassement" : ""}</div>` : ""}
       </div>
-      ${split
-        ? `<div class="split${TEMPO[day.tempo] ? ` tb-${day.tempo}` : ""}"><div class="bar"><i class="hc" style="width:${hcPct}%${bg(barHc)}"></i><i class="hp" style="width:${100 - hcPct}%${bg(barHp)}"></i></div>
-           <div class="split-l"><span class="k-hc"${fg(barHc)}>Heures creuses ${fmt(day.hc, 2)} kWh</span><span class="k-hp"${fg(barHp)}>Heures pleines ${fmt(day.hp, 2)} kWh</span></div></div>`
-        : ""}
+      ${this._splitBar(day)}
       ${this._config.show_hc_ratio !== false ? this._hcRatio(day) : ""}
     </section>`;
+  }
+
+  /* ------------------------------------------------ période choisie (sélecteur de dates, comme la carte Énergie) */
+
+  /** Raccourcis du sélecteur. unit : la flèche passe à la semaine, au mois ou à l'année d'avant / d'après ;
+   *  sans unit, à la période de même durée. */
+  _spanPresets() {
+    const t = ZL.dayOf(new Date()), y = t.getFullYear(), m = t.getMonth();
+    const add = (n) => new Date(y, m, t.getDate() + n);
+    const dow = (t.getDay() + 6) % 7;
+    return [
+      { k: "today", label: "Aujourd'hui" },
+      { k: "yesterday", label: "Hier" },
+      { k: "week", label: "Cette semaine", from: add(-dow), to: add(6 - dow), unit: "week" },
+      { k: "month", label: "Ce mois-ci", from: new Date(y, m, 1), to: new Date(y, m + 1, 0), unit: "month" },
+      { k: "lastmonth", label: "Mois dernier", from: new Date(y, m - 1, 1), to: new Date(y, m, 0), unit: "month" },
+      { k: "year", label: "Cette année", from: new Date(y, 0, 1), to: new Date(y, 11, 31), unit: "year" },
+      { k: "lastyear", label: "L'an dernier", from: new Date(y - 1, 0, 1), to: new Date(y - 1, 11, 31), unit: "year" },
+      { k: "7", label: "7 derniers jours", from: add(-6), to: t },
+      { k: "30", label: "30 derniers jours", from: add(-29), to: t },
+      { k: "365", label: "365 derniers jours", from: add(-364), to: t },
+    ];
+  }
+
+  _picker() {
+    const all = this._all || [];
+    const oldest = all.length ? all[all.length - 1].date : ZL.dayOf(new Date());
+    const s = this._span, d = all[this._selected]?.date || ZL.dayOf(new Date());
+    const from = s ? s.from : d, to = s ? s.to : d;
+    const today = ZL.key(ZL.dayOf(new Date())), min = ZL.key(oldest);
+    const on = (p) => (s ? s.k === p.k : (p.k === "today" && this._selected === 0) || (p.k === "yesterday" && all[this._selected]?.date?.getTime() === ZL.dayOf(new Date()).getTime() - ZL.DAY));
+    return `<div class="zl-pick" role="dialog" aria-label="Choisir un jour ou une période">
+      <div class="zl-pick-p">${this._spanPresets().map((p) => `<button type="button" data-span="${p.k}" class="${on(p) ? "on" : ""}">${esc(p.label)}</button>`).join("")}</div>
+      <div class="zl-pick-c">
+        <label>Du <input type="date" name="from" min="${min}" max="${today}" value="${ZL.key(from)}"></label>
+        <label>au <input type="date" name="to" min="${min}" max="${today}" value="${ZL.key(to > ZL.dayOf(new Date()) ? ZL.dayOf(new Date()) : to)}"></label>
+        <button type="button" class="zl-btn zl-ok" data-span="custom">Afficher</button>
+        <button type="button" class="zl-btn" data-pick>Fermer</button>
+      </div>
+      <div class="zl-pick-n">Données disponibles depuis le ${oldest.getDate() === 1 ? "1er " : `${oldest.getDate()} `}${esc(oldest.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }))}.</div>
+    </div>`;
+  }
+
+  /** Choix fait dans le sélecteur : un jour (retour au jour par jour) ou une période. */
+  _setSpan(k) {
+    const all = this._all || [];
+    const today = ZL.dayOf(new Date());
+    const dayIdx = (t) => all.findIndex((d) => d.date && d.date.getTime() === t.getTime());
+    let span = null, idx = null;
+    if (k === "today") idx = 0;
+    else if (k === "yesterday") idx = dayIdx(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1));
+    else if (k === "custom") {
+      const read = (n) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(this.shadowRoot.querySelector(`.zl-pick input[name="${n}"]`)?.value || "");
+        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+      };
+      let a = read("from"), b = read("to");
+      if (!a || !b) return;
+      if (a > b) [a, b] = [b, a];
+      if (a.getTime() === b.getTime()) idx = dayIdx(a);
+      else span = { k, from: a, to: b, unit: null };
+      if (idx === -1) return;
+    } else {
+      const p = this._spanPresets().find((x) => x.k === k);
+      if (!p) return;
+      span = { k, from: p.from, to: p.to, unit: p.unit || null };
+    }
+    if (idx === -1) idx = 0;
+    this._pickOpen = false;
+    this._span = span;
+    if (!span) this._selected = idx;
+    this._render(true);
+    if (!span) this._loadHours();
+  }
+
+  /** Période voisine : semaine, mois ou année d'avant / d'après, sinon même nombre de jours. */
+  _spanShift(s, dir) {
+    if (s.unit === "month") {
+      const f = new Date(s.from.getFullYear(), s.from.getMonth() + dir, 1);
+      return { ...s, k: null, from: f, to: new Date(f.getFullYear(), f.getMonth() + 1, 0) };
+    }
+    if (s.unit === "year") {
+      const y = s.from.getFullYear() + dir;
+      return { ...s, k: null, from: new Date(y, 0, 1), to: new Date(y, 11, 31) };
+    }
+    const n = Math.round((s.to - s.from) / ZL.DAY) + 1;
+    const at = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + dir * n);
+    return { ...s, k: null, from: at(s.from), to: at(s.to) };
+  }
+
+  /** Somme des jours d'une période : consommation, HC, HP, index, coût (connu seulement si chaque jour l'est). */
+  _spanSum(from, to) {
+    const a = from.getTime(), b = to.getTime();
+    const days = (this._all || []).filter((d) => d.date && d.date.getTime() >= a && d.date.getTime() <= b);
+    const sum = (k) => (days.some((d) => d[k] !== null && d[k] !== undefined) ? days.reduce((t, d) => t + (d[k] || 0), 0) : null);
+    const parts = {}, partCosts = {};
+    for (const d of days) for (const [k, v] of Object.entries(d.parts || {})) parts[k] = (parts[k] || 0) + v;
+    for (const k of Object.keys(parts)) {
+      const used = days.filter((d) => d.parts?.[k]);
+      if (used.every((d) => d.partCosts?.[k] !== null && d.partCosts?.[k] !== undefined)) partCosts[k] = used.reduce((t, d) => t + d.partCosts[k], 0);
+    }
+    const costKnown = days.length > 0 && days.every((d) => (d.cost !== null && d.cost !== undefined) || !d.total);
+    return { date: from, from, to, days, total: sum("total"), hc: sum("hc"), hp: sum("hp"), parts, partCosts, sub: sum("sub"),
+      cost: costKnown ? days.reduce((t, d) => t + (d.cost || 0), 0) : null, tempo: null, span: true };
+  }
+
+  _spanLabel(s) {
+    if (s.unit === "month") return cap(s.from.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }));
+    if (s.unit === "year") return `Année ${s.from.getFullYear()}`;
+    const o = { day: "numeric", month: "short" };
+    const sameY = s.from.getFullYear() === s.to.getFullYear();
+    return `${s.unit === "week" ? "Semaine du" : "Du"} ${s.from.toLocaleDateString("fr-FR", sameY ? o : { ...o, year: "numeric" })} au ${s.to.toLocaleDateString("fr-FR", { ...o, year: "numeric" })}`;
+  }
+
+  /** Haut de la carte pour une période : total, coût, comparaison avec la période précédente de même durée. */
+  _spanHero(p) {
+    const s = this._span;
+    const today = ZL.dayOf(new Date());
+    const live = s.from <= today && s.to >= today;
+    // période précédente : même durée écoulée (une période en cours se compare à son début équivalent)
+    const prevS = this._spanShift(s, -1);
+    const elapsed = Math.round((Math.min(s.to, today) - s.from) / ZL.DAY);
+    const prevTo = new Date(prevS.from.getFullYear(), prevS.from.getMonth(), prevS.from.getDate() + elapsed);
+    const prev = this._spanSum(prevS.from, prevTo < prevS.to ? prevTo : prevS.to);
+    const evo = p.total !== null && prev.total > 0 && prev.days.length ? ((p.total - prev.total) / prev.total) * 100 : null;
+    const all = this._all || [];
+    const oldest = all.length ? all[all.length - 1].date : today;
+    const n = p.days.length;
+    const label = this._spanLabel(s);
+    const pct = p.hc !== null && p.hp !== null && p.hc + p.hp > 0 ? (p.hc / (p.hc + p.hp)) * 100 : null;
+    return `<section class="hero zl-span">
+      <div>
+        ${this._navBar({ label, title: `${label} (${n} jour${n > 1 ? "s" : ""} relevé${n > 1 ? "s" : ""})`, live,
+          unit: s.unit === "month" ? "Mois" : s.unit === "year" ? "Année" : s.unit === "week" ? "Semaine" : "Période",
+          noPrev: s.from <= oldest, noNext: s.to >= today, today: true })}
+        <div class="hero-v">${fmt(p.total, p.total !== null && p.total >= 1000 ? 0 : 2)}<span>kWh</span></div>
+        ${evo !== null ? `<div class="evo ${evo > 0 ? "up" : "down"}">${evo > 0 ? "+" : ""}${fmt(evo, 1)} % par rapport à la période précédente${live ? " (même durée)" : ""}</div>` : ""}
+        ${n ? `<div class="hero-p">${n} jour${n > 1 ? "s" : ""} · moyenne ${fmt((p.total || 0) / n, 2)} kWh par jour</div>` : `<div class="hero-p">Aucune donnée sur cette période</div>`}
+        ${prev.days.length && prev.total !== null ? `<div class="hero-p">Période précédente : ${fmt(prev.total, 2)} kWh${prev.cost !== null ? ` · ${euro(prev.cost)}` : ""}</div>` : ""}
+      </div>
+      <div class="hero-r">
+        ${!this._config.show_cost ? "" : p.cost !== null
+          ? `<div class="cost">${euro(p.cost)}</div><div class="cost-l">coût de la période${p.sub ? `, dont abonnement ${euro(p.sub)}` : ""}</div>`
+          : `<div class="cost none">—</div><div class="cost-l">${n ? "prix introuvables pour certains jours" : "aucun jour relevé"}</div>`}
+      </div>
+      ${this._splitBar(p)}
+      ${this._config.show_hc_ratio !== false && pct !== null && !this._base ? `<div class="zl-ratio"><span class="zl-ratio-t">Part HC</span><span title="Heures creuses / (heures creuses + heures pleines) sur ${n} jour${n > 1 ? "s" : ""}"><small>Sur la période</small><b>${fmt(pct, 1)} %</b></span></div>` : ""}
+    </section>`;
+  }
+
+  /** Graphique de la période : une barre par jour (jusqu'à 62 jours, clic = ce jour), sinon une par mois (clic = ce mois). */
+  _spanChart(p) {
+    if (!p.days.length) return "";
+    if (p.days.length <= 62) {
+      return this._chart(p.days, { key: "p", head: "Jour par jour", index: (d) => (this._all || []).indexOf(d) });
+    }
+    const byMonth = new Map();
+    for (const d of p.days) {
+      const k = `${d.date.getFullYear()}-${d.date.getMonth()}`;
+      if (!byMonth.has(k)) byMonth.set(k, []);
+      byMonth.get(k).push(d);
+    }
+    const months = [...byMonth.values()].map((ds) => {
+      const f = ds[0].date;
+      const m = this._spanSum(new Date(f.getFullYear(), f.getMonth(), 1), new Date(f.getFullYear(), f.getMonth() + 1, 0));
+      m.date = new Date(f.getFullYear(), f.getMonth(), 1);
+      return m;
+    });
+    return this._chart(months, { key: "p", head: "Mois par mois", months: true });
   }
 
   /** Part des heures creuses du jour affiché et du mois de ce jour (du 1er à ce jour inclus) :
@@ -2715,7 +2964,11 @@ class ZlinkyCard extends LinkyLook {
       </div>`;
     };
     // résumé affiché quand la section est rabattue
-    const liveSum = [pw ? `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}` : "", tariffTxt].filter(Boolean).join(" · ");
+    // période en cours et son prix aux couleurs de la carte (meter_summary_color), sur la ligne rabattue
+    const pKind = period?.kind || period?.part?.kind;
+    const tariffSum = tariffTxt && c.meter_summary_color !== false && (pKind === "hc" || pKind === "hp")
+      ? `<span class="zl-sum k-${pKind}${period.part?.color ? ` tb-${period.part.color}` : ""}">${tariffTxt}</span>` : tariffTxt;
+    const liveSum = [pw ? `${fmt(num(c.power_entity), 0)} ${esc(unit(c.power_entity, "VA"))}` : "", tariffSum].filter(Boolean).join(" · ");
     const indexSum = idx.length > 1 ? `Total ${fmt(total, 0)} kWh` : idx.length ? `${fmt(idx[0].v, 0)} kWh` : "";
     if (c.meter_grouped !== false) {
       // contrat Base (un seul index) : l'index en premier, comme sur Gaz et Eau ; sinon la puissance et le tarif d'abord
@@ -2898,6 +3151,8 @@ const ZL_FIELDS = [
   { name: "show_meter", selector: { boolean: {} } },
   { name: "show_details", selector: { boolean: {} } },
   { name: "show_hc_ratio", selector: { boolean: {} } },
+  { name: "show_period_picker", selector: { boolean: {} } },
+  { name: "meter_summary_color", selector: { boolean: {} } },
   { name: "show_scale", selector: { boolean: {} } },
   { name: "chart_split", selector: { boolean: {} } },
   { name: "chart_totals", selector: { boolean: {} } },
@@ -2939,9 +3194,9 @@ const ZL_BLOCKS = (grouped) => [
   ["En-tête : titre, sous-titre et état", ["title", "show_subtitle", "subtitle", "show_status", "live_minutes"]],
   ["Tempo", ["show_tempo", "tempo_today", "tempo_tomorrow", "tempo_info"]],
   ["Messages du compteur", ["show_messages", "message_entity", "message2_entity", "message_test"]],
-  ["Jour affiché et heure par heure", ["show_hc_ratio", "show_power_curve", "show_scale", "show_details"]],
+  ["Jour affiché et heure par heure", ["show_period_picker", "show_hc_ratio", "show_power_curve", "show_scale", "show_details"]],
   ["Coûts et prix", ["show_cost", "energy_prices", "subscription_price", "hc_price", "hp_price", "base_price"]],
-  ["Compteur", ["show_meter", "meter_grouped", ...(grouped ? ["meter_open", "show_live"] : ["show_live", "live_open"]),
+  ["Compteur", ["show_meter", "meter_grouped", ...(grouped ? ["meter_open", "show_live", "meter_summary_color"] : ["show_live", "live_open", "meter_summary_color"]),
     "show_power_now", "show_current", "show_voltage", "show_max_power", "show_ccasn", "show_ccasn_prev", "show_tariff", "show_price",
     ...(grouped ? ["show_index"] : ["show_index", "index_open"]), "show_index_total", "show_index_hc", "show_lqi", "three_phase", "show_phases"]],
   ["Semaine, mois et année", ["show_totals", "totals_open", "show_week", "tiles_horizontal"]],
@@ -3006,6 +3261,8 @@ const ZL_LABELS = {
   temperature_entity: "Température extérieure (facultatif) : courbe de la moyenne du jour sur l'historique, minimum et maximum au survol ; capteur avec statistiques (state_class: measurement)",
   chart_totals: "Afficher le total au-dessus des barres quand elles sont assez larges (7 jours sur un téléphone)",
   show_power_curve: "Ligne de la puissance (capteur de puissance apparente, SINSTS) par-dessus le graphique heure par heure, de 0 h à maintenant, avec un point qui bat en direct",
+  show_period_picker: "Afficher le calendrier pour choisir un jour ou une période (semaine, mois, année, du … au …) : total et coût de la période",
+  meter_summary_color: "Ligne « Compteur » rabattue : période en cours (HP / HC) et son prix aux couleurs de la carte",
   show_hc_ratio: "Afficher la part des heures creuses du jour et du mois en haut de la carte (contrat HC/HP ou Tempo)",
   show_meter: "Afficher le compteur en direct (puissance, courant, tarif et prix, index, part HC)",
   hc_blue_entity: "Tempo : index HC jour bleu",
