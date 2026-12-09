@@ -138,12 +138,14 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `show_meter` | Bloc « compteur en direct » | `true` |
 | `show_details` | Détail du jour (énergie et coût par index, abonnement, total) | `true` |
 | `show_hc_ratio` | Part des heures creuses en haut de la carte : jour affiché et mois de ce jour (du 1er à ce jour), HC / (HC + HP) ; masquée en Base | `true` |
+| `show_period_picker` | Calendrier en haut de la carte : un jour, une semaine, un mois, une année, les 7, 30 ou 365 derniers jours, ou une période du … au … ; total, coût, part HC et comparaison avec la période précédente, graphique jour par jour (mois par mois au-delà de 62 jours) | `true` |
 | `show_scale` | Échelle des graphiques (jours et heure par heure) : valeurs en kWh à gauche et lignes horizontales | `true` |
 | `chart_split` | Tempo : chaque barre du graphique est découpée par index réel (bleu, blanc, rouge ; HC claire, HP foncée) au lieu de prendre la couleur du jour ; la nuit appartient au jour Tempo de la veille | `true` |
 | `chart_totals` | Total au-dessus des barres, seulement quand elles sont assez larges (7 jours sur un téléphone) | `true` |
 | `temperature_entity` | Température extérieure (capteur avec statistiques, `state_class: measurement`) : courbe en pointillés de la moyenne du jour sur l'historique, sur sa propre échelle ; minimum et maximum au survol d'une barre | — |
 | `show_power_curve` | Ligne de la puissance apparente (`power_entity`, SINSTS) par-dessus le graphique heure par heure, de 0 h à maintenant : lissée (moyenne par 10 minutes), avec la puissance actuelle dans le titre et un point qui bat au bout ; puissance moyenne et pic de chaque heure dans la bulle | `false` |
 | `show_live`, `show_index`, `show_totals`, `show_chart` | Afficher ou masquer complètement les sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » | `true` |
+| `meter_summary_color` | Ligne « Compteur » rabattue : période en cours (HP / HC) et son prix aux couleurs de la carte | `true` |
 | `live_open`, `index_open`, `totals_open`, `chart_open` | Sections « En direct », « Index du compteur », « Semaine, mois et année » et « Historique » ouvertes au départ ; un clic sur leur titre les rabat (choix retenu par le navigateur) | `true` |
 | `message_entity`, `message2_entity` | Messages du compteur (MSG1, MSG2) | — |
 | `show_messages` | Afficher les messages en fenêtre | `true` |
