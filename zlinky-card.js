@@ -15,7 +15,7 @@
  * © 2026 Marlboro62.
  */
 (() => {
-const CARD_VERSION = "0.1.20";
+const CARD_VERSION = "0.1.21";
 
 /* ---------------------------------------------------------------- données */
 
@@ -3032,7 +3032,7 @@ class ZlinkyCard extends LinkyLook {
   /** Période en cours. Le capteur du ZLinky fait foi : texte (LTARF, PTEC : « HP BLEU », « HC.. ») ou numéro de
    *  l'index en cours (ZHA, active_register_tier_delivered : 1 = HC, 2 = HP ; en Tempo 1 à 6 dans l'ordre des index).
    *  L'index qui a bougé le plus récemment ne l'emporte que si le capteur semble figé (LTARF parfois bloqué côté
-   *  Zigbee) : son propre index n'a pas bougé depuis 20 minutes alors qu'un autre tourne. */
+   *  Zigbee) : le capteur n'a pas changé depuis 20 minutes et son propre index non plus, alors qu'un autre tourne. */
   _period() {
     const parts = this._stats.parts;
     const raw = this._state(this._config.tariff_entity)?.state;
@@ -3054,8 +3054,11 @@ class ZlinkyCard extends LinkyLook {
     const now = Date.now(), FRESH = 20 * 60000;
     const byRecent = parts.filter((p) => p.kind !== "base").map((p) => ({ p, t: changed(p) })).sort((x, y) => y.t - x.t);
     const moving = byRecent.length > 1 && byRecent[0].t > byRecent[1].t && now - byRecent[0].t < FRESH ? byRecent[0].p : null;
+    // capteur figé seulement s'il n'a pas changé depuis 20 minutes : juste après un passage HC → HP, l'index HP
+    // n'a pas encore bougé alors que l'index HC vient de tourner, et le capteur doit faire foi tout de suite
+    const sensorChanged = Date.parse(this._state(this._config.tariff_entity)?.last_changed || "") || 0;
     let part = said, note = "";
-    if (moving && (!said || (moving !== said && now - changed(said) > FRESH))) {
+    if (moving && (!said || (moving !== said && now - changed(said) > FRESH && now - sensorChanged > FRESH))) {
       part = moving;
       if (text) note = `d'après les index (le ZLinky indique ${text})`;
     } else if (!said && !text) {
