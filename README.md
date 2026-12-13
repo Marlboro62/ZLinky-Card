@@ -181,4 +181,4 @@ Un souci ou une idée ? Ouvrez une [issue sur GitHub](https://github.com/Marlbor
 
 ## Licence
 
-[MIT](LICENSE) © 2026 Marlboro62
+[AGPL-3.0](LICENSE) © 2026 Marlboro62
