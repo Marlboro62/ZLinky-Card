@@ -66,7 +66,7 @@ Même présentation que la [Carte Enedis Linky New](https://github.com/Marlboro6
 - **Détail du jour**, comme le tableau Énergie : énergie et coût de chaque index (en Tempo, ceux qui ont tourné ce jour-là), abonnement, total.
 - **Graphique** des 7, 14 ou 31 derniers jours.
 - **Puissance maximale** par jour (avec la puissance apparente du ZLinky).
-- **EcoWatt** et **Tempo** (capteurs RTE), facultatifs.
+- **EcoWatt** et **Tempo** (capteurs RTE), facultatifs. Entre minuit et 6 h, le jour Tempo de la veille continue : avec les capteurs de Linky TIC ou la période du ZLinky, les pastilles affichent « Jusqu'à 6 h » et « Ensuite ».
 - **Sections rabattables** : En direct, Index du compteur, Semaine, mois et année, et Historique se replient d'un clic, avec un résumé sur la ligne du titre ; l'éditeur choisit celles ouvertes au chargement.
 - **Messages du compteur** : quand le fournisseur ou le distributeur envoie un message au Linky (MSG1, MSG2), il s'affiche en fenêtre sur la carte. Le bouton × la ferme ; elle ne revient que si le message change. « PAS DE MESSAGE » est ignoré. L'interrupteur **Tester la fenêtre de message** de l'éditeur affiche un exemple.
 
