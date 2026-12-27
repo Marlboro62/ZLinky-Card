@@ -155,7 +155,7 @@ En Tempo, chaque jour prend la couleur de ses index : pastilles du graphique, d�
 | `subscribed_power` | Puissance souscrite en kVA (jauge et dépassements) | — |
 | `show_cost` | Afficher les coûts | `true` |
 | `energy_prices` | Prendre les prix réglés dans le **tableau Énergie**. Un même capteur de prix sur plusieurs index (« prix actuel ») ne donne que le prix du moment : la carte prend alors les prix Tempo de chaque index, sinon les coûts enregistrés par Home Assistant | `true` |
-| `hc_price`, `hp_price`, `base_price` | Prix du kWh TTC saisis dans la carte : ils **passent avant** ceux du tableau Énergie | — |
+| `hc_price`, `hp_price`, `base_price` | Prix du kWh TTC saisis dans la carte : ils **passent avant** ceux du tableau Énergie. Contrat Base lu sur les index HC et HP : `base_price` seul suffit, s'il n'y a pas de prix dans le tableau Énergie | — |
 | `price_prefix` | Tempo sans prix propre à chaque index dans le tableau Énergie : capteurs de prix Tempo (`<préfixe>blue_hc` … ou `<préfixe>bleu_hc` …), sinon ceux de MyElectricalData ou de l'app Linky TIC (`sensor.linky_tic_prix_`) | `sensor.edf_tempo_price_` |
 | `subscription_price` | Abonnement mensuel TTC, ajouté au coût au prorata des jours | — |
 | `show_week`, `tiles_horizontal` | Cases de la semaine en cours et de la semaine dernière ; disposition en 3 colonnes | `false` |
