@@ -29,7 +29,6 @@
 # Carte ZLinky
 
 [![Release](https://img.shields.io/github/v/release/Marlboro62/ZLinky-Card)](https://github.com/Marlboro62/ZLinky-Card/releases)
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz/)
 [![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Licence](https://img.shields.io/github/license/Marlboro62/ZLinky-Card)](LICENSE)
 [![Home Assistant 2024.1+](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-41BDF5.svg)](https://www.home-assistant.io/)
@@ -67,15 +66,13 @@ Même présentation que la [Carte Enedis Linky New](https://github.com/Marlboro6
 
 ## Installation
 
-La carte fait partie du catalogue par défaut de HACS : aucun dépôt à ajouter.
+La carte fait partie du catalogue par défaut du Marketplace : aucun dépôt à ajouter.
 
 [![Ouvrir dans Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Marlboro62&repository=ZLinky-Card&category=plugin)
 
-1. Ouvrez **Paramètres › Marketplace** (ou HACS avant la 2026.11), ou utilisez le bouton ci-dessus.
+1. Ouvrez **Paramètres › Marketplace** (appelé HACS avant la version 2026.11), ou utilisez le bouton ci-dessus.
 2. Cherchez **Carte ZLinky**, installez-la, puis rechargez la page (**Ctrl+F5**).
 3. Ajoutez la carte **Carte ZLinky** à un tableau de bord : l'éditeur propose les index du ZLinky qu'il trouve.
-
-Si la carte n'apparaît pas encore dans la recherche, ajoutez-la comme dépôt personnalisé : menu ⋮ › **Dépôts personnalisés**, adresse `https://github.com/Marlboro62/ZLinky-Card`, catégorie **Tableau de bord** (Lovelace), puis reprenez l'étape 2.
 
 ## Configuration
 
