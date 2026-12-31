@@ -46,15 +46,10 @@ Même présentation que la [Carte Enedis Linky New](https://github.com/Marlboro6
 
 <p>
   <img src="images/compacte.png" alt="Carte ZLinky, sections rabattues" width="49%">
-  <img src="images/detail.png" alt="Carte ZLinky, sections En direct et Index du compteur ouvertes" width="49%">
+  <img src="images/detail.png" alt="Carte ZLinky, toutes les sections ouvertes" width="49%">
 </p>
 
-<p>
-  <img src="images/totaux.png" alt="Semaine, mois et année" width="49%">
-  <img src="images/historique.png" alt="Historique des 14 derniers jours" width="49%">
-</p>
-
-<sub>Captures d'une installation réelle en Tempo ; les valeurs des index du compteur sont masquées.</sub>
+<sub>Captures de la démo, avec des valeurs fictives.</sub>
 
 ## Ce que la carte affiche
 
